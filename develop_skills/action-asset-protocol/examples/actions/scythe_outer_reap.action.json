@@ -1,0 +1,138 @@
+{
+  "protocolVersion": "0.2-draft",
+  "id": "scythe_outer_reap",
+  "displayName": "长柄低位外圈勾割",
+  "extends": "../templates/base_melee_wide_cleave.template.json",
+  "meta": {
+    "sourceType": "weapon",
+    "weaponTags": ["polearm", "hooked_blade"],
+    "intentTags": ["pull_in", "seal_flank", "break_balance"],
+    "cooldown": 0.35,
+    "description": "纯数据表达外圈甜点高穿、内圈贴脸钝杆（0.38效能）、低位可被短跳越过、命中反向钩拉（pushAngleRad=PI）与窄墙弹刀。"
+  },
+  "rules": {
+    "requires": [
+      { "op": "has_weapon_tag", "key": "hooked_blade" }
+    ],
+    "costs": {
+      "spirit": 0,
+      "stamina": 18
+    },
+    "timedEffects": [],
+    "hookedEffects": [
+      {
+        "hook": "on_hit",
+        "effect": {
+          "op": "grant_prep",
+          "prep": {
+            "id": "reap_momentum",
+            "label": "镰刃回旋势",
+            "duration": 2.6,
+            "potency": 0.48
+          }
+        }
+      }
+    ]
+  },
+  "timeline": {
+    "phases": {
+      "startup": 0.30,
+      "active": 0.14,
+      "recovery": 0.36
+    },
+    "windows": [
+      {
+        "id": "reap_cancel",
+        "kind": "cancelable",
+        "tStart": 0.62,
+        "tEnd": 0.80,
+        "allowTags": ["polearm", "evade"]
+      }
+    ]
+  },
+  "motionTracks": {
+    "body": [
+      { "t": 0.00, "lunge": -0.15, "strafe": -0.10, "z": 0.0, "tiltRad": -0.14, "ease": "outQuad" },
+      { "t": 0.30, "lunge": 0.45, "strafe": 0.15, "z": 0.0, "tiltRad": 0.24, "ease": "inExpo" },
+      { "t": 0.80, "lunge": 0.30, "strafe": 0.00, "z": 0.0, "tiltRad": 0.00, "ease": "outQuad" }
+    ],
+    "sockets": {
+      "weapon_main": [
+        { "t": 0.00, "pos": [0.40, 0.25, -0.15], "rotRad": [0.10, -1.85, 0.15], "ease": "outQuad" },
+        { "t": 0.30, "pos": [-0.15, 0.20, 0.68], "rotRad": [0.05, 1.55, -0.10], "ease": "inExpo" },
+        { "t": 0.80, "pos": [0.15, 0.38, 0.30], "rotRad": [0.00, 0.30, 0.00], "ease": "outQuad" }
+      ]
+    }
+  },
+  "hitWindows": [
+    {
+      "id": "low_outer_reap",
+      "tStart": 0.29,
+      "tEnd": 0.43,
+      "geometry": {
+        "shape": "annular_sector",
+        "frame": "actor_facing",
+        "minReach": 0.25,
+        "maxReach": 2.95,
+        "arcStartRad": -1.35,
+        "arcEndRad": 1.35,
+        "verticalPlane": "low",
+        "checkWallClank": true
+      },
+      "sweetSpot": {
+        "idealMin": 2.05,
+        "idealMax": 2.90,
+        "sweetBonus": 1.28,
+        "innerEfficiency": 0.38
+      },
+      "math": {
+        "domainLayer": "momentum",
+        "dynamics": {
+          "impulse": 1.30,
+          "penetration": 1.22,
+          "initiative": 0.88,
+          "guardBreakBias": 1.25
+        },
+        "shaping": {
+          "balanceDelta": -0.34,
+          "forceRetreat": 0.72,
+          "pushAngleRad": 3.14159,
+          "guardDisrupt": 0.36
+        },
+        "sensitivity": {
+          "balanceDeficit": 1.15,
+          "freedomDeficit": 1.25,
+          "guardExposure": 1.10,
+          "recoveryWindow": 0.85,
+          "prepAbsence": 0.60,
+          "cognitiveDisrupt": 0.45
+        },
+        "shieldRules": {
+          "overloadMult": 1.18,
+          "bruteBypassBonus": 0.05,
+          "armorWearMult": 1.15
+        }
+      }
+    }
+  ],
+  "vfxCues": [
+    {
+      "id": "outer_reap_arc",
+      "cue": "slash_arc",
+      "fallbackVfxId": "vfx_slash_crimson_arc",
+      "tStart": 0.29,
+      "tEnd": 0.46,
+      "socket": "weapon_main",
+      "frame": "actor_facing",
+      "intensity": 1.25
+    }
+  ],
+  "echoSpec": {
+    "snapshotAt": 0.36,
+    "cue": "slash_arc",
+    "glowColorHex": "#FF6E7F",
+    "stackOffsetAngleRad": -0.30,
+    "stackOffsetStep": 0.16,
+    "convergenceScale": 1.42
+  }
+}

@@ -1,0 +1,1954 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    canvas { touch-action: none; display: block; }
+    input[type="range"] { -webkit-appearance: none; appearance: none; background: transparent; }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none; appearance: none;
+      width: 11px; height: 15px; border-radius: 3px;
+      background: var(--foreground); border: 1.5px solid var(--background);
+      cursor: ew-resize; box-shadow: 0 1px 3px rgba(0,0,0,0.35);
+    }
+    input[type="range"]::-moz-range-thumb {
+      width: 11px; height: 15px; border-radius: 3px;
+      background: var(--foreground); border: 1.5px solid var(--background);
+      cursor: ew-resize;
+    }
+  </style>
+</head>
+<body class="bg-transparent text-[var(--foreground)] antialiased p-0 m-0 select-none">
+  <div class="w-full space-y-1.5 py-1">
+    <!-- 3D 3渲2 Animation Viewport -->
+    <div class="relative w-full h-[338px] rounded-lg overflow-hidden border border-[var(--card-border)]">
+      <canvas id="glCanvas" class="w-full h-full cursor-grab active:cursor-grabbing"></canvas>
+
+      <!-- Top-left: Playback, Speed & VFX -->
+      <div class="absolute top-2 left-2 flex items-center gap-1 text-xs">
+        <button id="btnPlay" class="px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--card)]/90 font-medium">暂停</button>
+        <button id="btnSpd10" class="px-1.5 py-0.5 rounded border border-[var(--border)] bg-[var(--card)]/90">1.0×</button>
+        <button id="btnSpd04" class="px-1.5 py-0.5 rounded border border-[var(--border)] bg-[var(--card)]/90">0.4×</button>
+        <button id="btnSpd015" class="px-1.5 py-0.5 rounded border border-[var(--border)] bg-[var(--card)]/90">0.15×</button>
+        <button id="btnTrail" class="px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--card)]/90 ml-0.5">特效</button>
+      </div>
+
+      <!-- Top-right: Camera presets -->
+      <div class="absolute top-2 right-2 flex items-center gap-1 text-xs">
+        <button id="camIso" class="px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--card)]/90">2.5D俯视</button>
+        <button id="camSide" class="px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--card)]/90">侧面</button>
+        <button id="camFront" class="px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--card)]/90">正面</button>
+      </div>
+
+      <!-- Bottom HUD: Live phase & time -->
+      <div class="absolute bottom-2 left-2 right-2 flex items-center justify-between pointer-events-none text-xs">
+        <div class="flex items-center gap-1.5">
+          <span id="phaseBadge" class="px-2 py-0.5 rounded bg-[var(--card)]/90 border border-[var(--card-border)] font-medium"></span>
+          <span id="timeBadge" class="px-1.5 py-0.5 rounded bg-[var(--card)]/80 text-[var(--muted-foreground)] font-mono">0.00s</span>
+        </div>
+        <span class="px-2 py-0.5 rounded bg-[var(--card)]/75 text-[var(--muted-foreground)]">拖拽旋转 · 滚轮缩放</span>
+      </div>
+    </div>
+
+    <!-- Phase-colored Timeline Scrubber -->
+    <div class="flex items-center gap-2 px-0.5 text-xs">
+      <div class="relative flex-1 h-4 flex items-center">
+        <div id="phaseBar" class="w-full h-2 rounded-full overflow-hidden flex border border-[var(--card-border)] bg-[var(--card)]"></div>
+        <input id="scrubber" type="range" min="0" max="1000" value="0" class="absolute inset-0 w-full h-full m-0 cursor-pointer" />
+      </div>
+      <div class="hidden sm:flex items-center gap-2 text-[11px] text-[var(--muted-foreground)] shrink-0">
+        <span class="flex items-center gap-1"><i class="inline-block w-2 h-2 rounded-sm bg-violet-300/85"></i>蓄势</span>
+        <span class="flex items-center gap-1"><i class="inline-block w-2 h-2 rounded-sm bg-violet-500"></i>核心斩击</span>
+        <span class="flex items-center gap-1"><i class="inline-block w-2 h-2 rounded-sm bg-fuchsia-400/90"></i>悬停/锁刃/残响</span>
+        <span class="flex items-center gap-1"><i class="inline-block w-2 h-2 rounded-sm bg-slate-400/60"></i>收势</span>
+      </div>
+    </div>
+
+    <!-- Move Selector -->
+    <div id="moveList" class="flex flex-wrap items-center gap-1 text-xs"></div>
+  </div>
+
+<script>
+(() => {
+  // ===== Vector, Matrix & Quaternion Math =====
+  const V3 = {
+    add: (a, b) => [a[0]+b[0], a[1]+b[1], a[2]+b[2]],
+    sub: (a, b) => [a[0]-b[0], a[1]-b[1], a[2]-b[2]],
+    scale: (a, s) => [a[0]*s, a[1]*s, a[2]*s],
+    lerp: (a, b, t) => [a[0]+(b[0]-a[0])*t, a[1]+(b[1]-a[1])*t, a[2]+(b[2]-a[2])*t],
+    cross: (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]],
+    dot: (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2],
+    norm: (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0]/l, a[1]/l, a[2]/l]; }
+  };
+
+  function m4Id() { return new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]); }
+  function m4Mul(a, b) {
+    const o = new Float32Array(16);
+    for (let c = 0; c < 4; c++)
+      for (let r = 0; r < 4; r++)
+        o[c*4+r] = a[r]*b[c*4] + a[4+r]*b[c*4+1] + a[8+r]*b[c*4+2] + a[12+r]*b[c*4+3];
+    return o;
+  }
+  function m4Trans(x, y, z) { const m = m4Id(); m[12]=x; m[13]=y; m[14]=z; return m; }
+  function m4Scale(x, y, z) { const m = m4Id(); m[0]=x; m[5]=y; m[10]=z; return m; }
+  function m4RotX(a) { const c=Math.cos(a), s=Math.sin(a), m=m4Id(); m[5]=c; m[6]=s; m[9]=-s; m[10]=c; return m; }
+  function m4RotY(a) { const c=Math.cos(a), s=Math.sin(a), m=m4Id(); m[0]=c; m[2]=-s; m[8]=s; m[10]=c; return m; }
+  function m4RotZ(a) { const c=Math.cos(a), s=Math.sin(a), m=m4Id(); m[0]=c; m[1]=s; m[4]=-s; m[5]=c; return m; }
+  function m3NormalFromM4(m) {
+    const a00=m[0],a01=m[1],a02=m[2], a10=m[4],a11=m[5],a12=m[6], a20=m[8],a21=m[9],a22=m[10];
+    const b01 = a22*a11 - a12*a21;
+    const b11 = -a22*a10 + a12*a20;
+    const b21 = a21*a10 - a11*a20;
+    let det = a00*b01 + a01*b11 + a02*b21;
+    if (Math.abs(det) < 1e-8) return new Float32Array([1,0,0, 0,1,0, 0,0,1]);
+    det = 1.0 / det;
+    return new Float32Array([
+      b01*det, (-a22*a01 + a02*a21)*det, (a12*a01 - a02*a11)*det,
+      b11*det, (a22*a00 - a02*a20)*det, (-a12*a00 + a02*a10)*det,
+      b21*det, (-a21*a00 + a01*a20)*det, (a11*a00 - a01*a10)*det
+    ]);
+  }
+  function m4Persp(fov, aspect, near, far) {
+    const f = 1 / Math.tan(fov / 2), nf = 1 / (near - far);
+    return new Float32Array([f/aspect,0,0,0, 0,f,0,0, 0,0,(far+near)*nf,-1, 0,0,2*far*near*nf,0]);
+  }
+  function m4LookAt(eye, target, up) {
+    const z = V3.norm(V3.sub(eye, target));
+    const x = V3.norm(V3.cross(up, z));
+    const y = V3.cross(z, x);
+    return new Float32Array([
+      x[0],y[0],z[0],0, x[1],y[1],z[1],0, x[2],y[2],z[2],0,
+      -V3.dot(x,eye), -V3.dot(y,eye), -V3.dot(z,eye), 1
+    ]);
+  }
+  function xformPt(m, p) {
+    return [
+      m[0]*p[0] + m[4]*p[1] + m[8]*p[2] + m[12],
+      m[1]*p[0] + m[5]*p[1] + m[9]*p[2] + m[13],
+      m[2]*p[0] + m[6]*p[1] + m[10]*p[2] + m[14],
+    ];
+  }
+  function xformDir(m, p) {
+    return V3.norm([
+      m[0]*p[0] + m[4]*p[1] + m[8]*p[2],
+      m[1]*p[0] + m[5]*p[1] + m[9]*p[2],
+      m[2]*p[0] + m[6]*p[1] + m[10]*p[2],
+    ]);
+  }
+
+  function basisToQuat(X, Y, Z) {
+    const m00=X[0], m10=X[1], m20=X[2];
+    const m01=Y[0], m11=Y[1], m21=Y[2];
+    const m02=Z[0], m12=Z[1], m22=Z[2];
+    const tr = m00 + m11 + m22;
+    let x, y, z, w;
+    if (tr > 0) {
+      const s = Math.sqrt(tr + 1.0) * 2;
+      w = 0.25 * s; x = (m21 - m12) / s; y = (m02 - m20) / s; z = (m10 - m01) / s;
+    } else if (m00 > m11 && m00 > m22) {
+      const s = Math.sqrt(1.0 + m00 - m11 - m22) * 2;
+      w = (m21 - m12) / s; x = 0.25 * s; y = (m01 + m10) / s; z = (m02 + m20) / s;
+    } else if (m11 > m22) {
+      const s = Math.sqrt(1.0 + m11 - m00 - m22) * 2;
+      w = (m02 - m20) / s; x = (m01 + m10) / s; y = 0.25 * s; z = (m12 + m21) / s;
+    } else {
+      const s = Math.sqrt(1.0 + m22 - m00 - m11) * 2;
+      w = (m10 - m01) / s; x = (m02 + m20) / s; y = (m12 + m21) / s; z = 0.25 * s;
+    }
+    const l = Math.hypot(x, y, z, w) || 1;
+    return [x/l, y/l, z/l, w/l];
+  }
+  function quatToM4(q, pos = [0,0,0]) {
+    const [x, y, z, w] = q;
+    const xx=x*x, yy=y*y, zz=z*z, xy=x*y, xz=x*z, yz=y*z, wx=w*x, wy=w*y, wz=w*z;
+    return new Float32Array([
+      1-2*(yy+zz), 2*(xy+wz),   2*(xz-wy),   0,
+      2*(xy-wz),   1-2*(xx+zz), 2*(yz+wx),   0,
+      2*(xz+wy),   2*(yz-wx),   1-2*(xx+yy), 0,
+      pos[0],      pos[1],      pos[2],      1
+    ]);
+  }
+
+  // Easing Curves (High-Contrast Tension: poised inhale -> razor snap -> dramatic sustain)
+  const clamp01 = (v) => Math.max(0, Math.min(1, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const easeOutCubic = (t) => { t = clamp01(t); return 1 - Math.pow(1 - t, 3); };
+  const easeOutExpo = (t) => { t = clamp01(t); return t >= 1 ? 1 : 1 - Math.pow(2, -10 * t); };
+  const easeInExpo = (t) => { t = clamp01(t); return t <= 0 ? 0 : Math.pow(2, 9 * (t - 1)); };
+  const easeInOutCubic = (t) => { t = clamp01(t); return t < 0.5 ? 4*t*t*t : 1 - Math.pow(-2*t + 2, 3) / 2; };
+  const easeWindup = (t) => { t = clamp01(t); return 1 - Math.pow(1 - t, 2.3); };
+  const easeWaltzSlash = (t) => {
+    t = clamp01(t);
+    return t < 0.13
+      ? (t / 0.13) * (t / 0.13) * 0.22
+      : 0.22 + 0.78 * (1 - Math.pow(1 - (t - 0.13) / 0.87, 3.2));
+  };
+  const easeSnapBurst = (t) => {
+    t = clamp01(t);
+    return t < 0.10
+      ? (t / 0.10) * (t / 0.10) * 0.26
+      : 0.26 + 0.74 * (1 - Math.pow(1 - (t - 0.10) / 0.90, 3.8));
+  };
+  const easePirouette = (t) => {
+    t = clamp01(t);
+    return t < 0.14
+      ? 0.20 * Math.pow(t / 0.14, 1.55)
+      : 0.20 + 0.80 * (1 - Math.pow(1 - (t - 0.14) / 0.86, 2.65));
+  };
+  const normAngle = (a) => ((a + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+
+  // ===== Unified 3渲2 MeshBuilder =====
+  class MeshBuilder {
+    constructor() { this.pos = []; this.norm = []; this.col = []; this.mat = []; }
+
+    pushTri(a, b, c, color, mat = [0.0, 0.0], nA, nB, nC) {
+      const fn = V3.norm(V3.cross(V3.sub(b, a), V3.sub(c, a)));
+      this.pos.push(...a, ...b, ...c);
+      this.norm.push(...(nA||fn), ...(nB||fn), ...(nC||fn));
+      this.col.push(...color, ...color, ...color);
+      this.mat.push(...mat, ...mat, ...mat);
+    }
+    pushQuad(a, b, c, d, color, mat, nA, nB, nC, nD) {
+      this.pushTri(a, b, c, color, mat, nA, nB, nC);
+      this.pushTri(a, c, d, color, mat, nA, nC, nD);
+    }
+    addEllipsoid(cx, cy, cz, rx, ry, rz, latSeg, lonSeg, color, mat = [0.0, 0.0]) {
+      const grid = [];
+      for (let lat = 0; lat <= latSeg; lat++) {
+        const th = lat * Math.PI / latSeg, st = Math.sin(th), ct = Math.cos(th);
+        const row = [];
+        for (let lon = 0; lon <= lonSeg; lon++) {
+          const ph = lon * 2 * Math.PI / lonSeg;
+          const ux = st * Math.cos(ph), uy = ct, uz = st * Math.sin(ph);
+          row.push({ p: [cx+rx*ux, cy+ry*uy, cz+rz*uz], n: V3.norm([ux/rx, uy/ry, uz/rz]) });
+        }
+        grid.push(row);
+      }
+      for (let lat = 0; lat < latSeg; lat++) {
+        for (let lon = 0; lon < lonSeg; lon++) {
+          const a = grid[lat][lon], b = grid[lat+1][lon], c = grid[lat+1][lon+1], d = grid[lat][lon+1];
+          if (lat !== latSeg - 1) this.pushTri(a.p, c.p, b.p, color, mat, a.n, c.n, b.n);
+          if (lat !== 0)          this.pushTri(a.p, d.p, c.p, color, mat, a.n, d.n, c.n);
+        }
+      }
+    }
+    addSmoothCone(profile, sides, color, mat = [0.0, 0.0]) {
+      const rings = profile.map(([r, y]) => {
+        const pts = [];
+        for (let i = 0; i < sides; i++) {
+          const a = (i / sides) * Math.PI * 2;
+          pts.push([r * Math.sin(a), y, r * Math.cos(a)]);
+        }
+        return { r, y, pts };
+      });
+      const ringNormals = profile.map((_, idx) => {
+        const prev = profile[Math.max(0, idx - 1)];
+        const next = profile[Math.min(profile.length - 1, idx + 1)];
+        const dr = next[0] - prev[0], dy = next[1] - prev[1];
+        const len = Math.hypot(dy, dr) || 1;
+        return [dy / len, -dr / len];
+      });
+      for (let k = 0; k < rings.length - 1; k++) {
+        const r0 = rings[k], r1 = rings[k + 1];
+        const [nr0, ny0] = ringNormals[k], [nr1, ny1] = ringNormals[k + 1];
+        for (let i = 0; i < sides; i++) {
+          const j = (i + 1) % sides;
+          const a0 = (i / sides) * Math.PI * 2, a1 = (j / sides) * Math.PI * 2;
+          const n00 = V3.norm([nr0 * Math.sin(a0), ny0, nr0 * Math.cos(a0)]);
+          const n01 = V3.norm([nr0 * Math.sin(a1), ny0, nr0 * Math.cos(a1)]);
+          const n10 = V3.norm([nr1 * Math.sin(a0), ny1, nr1 * Math.cos(a0)]);
+          const n11 = V3.norm([nr1 * Math.sin(a1), ny1, nr1 * Math.cos(a1)]);
+          if (r0.r > 0.0005 && r1.r > 0.0005) {
+            this.pushTri(r0.pts[i], r0.pts[j], r1.pts[j], color, mat, n00, n01, n11);
+            this.pushTri(r0.pts[i], r1.pts[j], r1.pts[i], color, mat, n00, n11, n10);
+          } else if (r0.r <= 0.0005 && r1.r > 0.0005) {
+            this.pushTri([0, r0.y, 0], r1.pts[j], r1.pts[i], color, mat, [0,-1,0], n11, n10);
+          } else if (r1.r <= 0.0005 && r0.r > 0.0005) {
+            this.pushTri(r0.pts[i], r0.pts[j], [0, r1.y, 0], color, mat, n00, n01, [0,1,0]);
+          }
+        }
+      }
+    }
+    addBox(cx, cy, cz, sx, sy, sz, color, mat = [0.35, 0], rx=0, ry=0, rz=0) {
+      const hx=sx/2, hy=sy/2, hz=sz/2;
+      const verts = [
+        [-hx,-hy,-hz],[hx,-hy,-hz],[hx,hy,-hz],[-hx,hy,-hz],
+        [-hx,-hy, hz],[hx,-hy, hz],[hx,hy, hz],[-hx,hy, hz],
+      ];
+      let M = m4Trans(cx, cy, cz);
+      if (ry) M = m4Mul(M, m4RotY(ry));
+      if (rx) M = m4Mul(M, m4RotX(rx));
+      if (rz) M = m4Mul(M, m4RotZ(rz));
+      const tv = verts.map(v => xformPt(M, v));
+      const faces = [[4,5,6,7],[1,0,3,2],[3,7,6,2],[0,1,5,4],[5,1,2,6],[0,4,7,3]];
+      for (const [i0,i1,i2,i3] of faces) this.pushQuad(tv[i0], tv[i1], tv[i2], tv[i3], color, mat);
+    }
+    addTaperBox(cx, cy, cz, sx0, sz0, sx1, sz1, h, color, mat = [0.4, 0], rx=0, ry=0, rz=0) {
+      const hy = h / 2;
+      const verts = [
+        [-sx0/2,-hy,-sz0/2],[sx0/2,-hy,-sz0/2],[sx1/2,hy,-sz1/2],[-sx1/2,hy,-sz1/2],
+        [-sx0/2,-hy, sz0/2],[sx0/2,-hy, sz0/2],[sx1/2,hy, sz1/2],[-sx1/2,hy, sz1/2],
+      ];
+      let M = m4Trans(cx, cy, cz);
+      if (ry) M = m4Mul(M, m4RotY(ry));
+      if (rx) M = m4Mul(M, m4RotX(rx));
+      if (rz) M = m4Mul(M, m4RotZ(rz));
+      const tv = verts.map(v => xformPt(M, v));
+      const faces = [[4,5,6,7],[1,0,3,2],[3,7,6,2],[0,1,5,4],[5,1,2,6],[0,4,7,3]];
+      for (const [i0,i1,i2,i3] of faces) this.pushQuad(tv[i0], tv[i1], tv[i2], tv[i3], color, mat);
+    }
+    addCyl(cx, cy, cz, rBot, rTop, h, sides, color, mat = [0.6, 0], rx=0, ry=0, rz=0, smooth=true) {
+      let M = m4Trans(cx, cy, cz);
+      if (ry) M = m4Mul(M, m4RotY(ry));
+      if (rx) M = m4Mul(M, m4RotX(rx));
+      if (rz) M = m4Mul(M, m4RotZ(rz));
+      const bot = [], top = [];
+      for (let i = 0; i < sides; i++) {
+        const a = (i / sides) * Math.PI * 2;
+        bot.push(xformPt(M, [rBot * Math.sin(a), -h/2, rBot * Math.cos(a)]));
+        top.push(xformPt(M, [rTop * Math.sin(a),  h/2, rTop * Math.cos(a)]));
+      }
+      const cBot = xformPt(M, [0,-h/2,0]), cTop = xformPt(M, [0,h/2,0]);
+      const slope = (rBot - rTop) / Math.max(h, 0.001);
+      for (let i = 0; i < sides; i++) {
+        const j = (i + 1) % sides;
+        const a0 = (i / sides) * Math.PI * 2, a1 = (j / sides) * Math.PI * 2;
+        const n0 = smooth ? xformDir(M, V3.norm([Math.sin(a0), slope, Math.cos(a0)])) : null;
+        const n1 = smooth ? xformDir(M, V3.norm([Math.sin(a1), slope, Math.cos(a1)])) : null;
+        if (rBot > 0.0005 && rTop > 0.0005) {
+          this.pushTri(bot[i], bot[j], top[j], color, mat, n0, n1, n1);
+          this.pushTri(bot[i], top[j], top[i], color, mat, n0, n1, n0);
+        } else if (rTop <= 0.0005) {
+          this.pushTri(bot[i], bot[j], cTop, color, mat, n0, n1, n0);
+        } else {
+          this.pushTri(cBot, top[j], top[i], color, mat, n1, n1, n0);
+        }
+        if (rBot > 0.0005) this.pushTri(cBot, bot[j], bot[i], color, mat);
+        if (rTop > 0.0005) this.pushTri(cTop, top[i], top[j], color, mat);
+      }
+    }
+    addTube(pts, radii, sides, color, mat = [0.7, 0], closedLoop = false) {
+      const n = pts.length;
+      const rings = [];
+      let prevU = null;
+      for (let i = 0; i < n; i++) {
+        const pPrev = pts[closedLoop ? (i - 1 + n) % n : Math.max(0, i - 1)];
+        const pNext = pts[closedLoop ? (i + 1) % n : Math.min(n - 1, i + 1)];
+        const T = V3.norm(V3.sub(pNext, pPrev));
+        let ref = Math.abs(T[0]) < 0.85 ? [1, 0, 0] : [0, 1, 0];
+        let U = prevU ? V3.norm(V3.sub(prevU, V3.scale(T, V3.dot(prevU, T)))) : V3.norm(V3.cross(T, ref));
+        if (Math.hypot(...U) < 0.1) U = V3.norm(V3.cross(T, ref));
+        const V = V3.norm(V3.cross(T, U));
+        prevU = U;
+        const r = Array.isArray(radii) ? radii[i] : radii;
+        const ring = [], norms = [];
+        for (let s = 0; s < sides; s++) {
+          const a = (s / sides) * Math.PI * 2;
+          const ca = Math.cos(a), sa = Math.sin(a);
+          const dir = [U[0]*ca + V[0]*sa, U[1]*ca + V[1]*sa, U[2]*ca + V[2]*sa];
+          ring.push([pts[i][0] + dir[0]*r, pts[i][1] + dir[1]*r, pts[i][2] + dir[2]*r]);
+          norms.push(dir);
+        }
+        rings.push({ ring, norms, center: pts[i] });
+      }
+      const segCount = closedLoop ? n : n - 1;
+      for (let i = 0; i < segCount; i++) {
+        const r0 = rings[i], r1 = rings[(i + 1) % n];
+        for (let s = 0; s < sides; s++) {
+          const sn = (s + 1) % sides;
+          this.pushTri(r0.ring[s], r1.ring[sn], r1.ring[s], color, mat, r0.norms[s], r1.norms[sn], r1.norms[s]);
+          this.pushTri(r0.ring[s], r0.ring[sn], r1.ring[sn], color, mat, r0.norms[s], r0.norms[sn], r1.norms[sn]);
+        }
+      }
+      if (!closedLoop) {
+        const first = rings[0], last = rings[n - 1];
+        for (let s = 0; s < sides; s++) {
+          const sn = (s + 1) % sides;
+          this.pushTri(first.center, first.ring[sn], first.ring[s], color, mat);
+          this.pushTri(last.center, last.ring[s], last.ring[sn], color, mat);
+        }
+      }
+    }
+    addCurvedBlade(spinePts, edgePts, spineThick, colSpine, colEdge, mat = [0.95, 0]) {
+      const n = spinePts.length;
+      const rings = [];
+      for (let i = 0; i < n; i++) {
+        const sp = spinePts[i], ed = edgePts[i];
+        const mid = [sp[0]*0.42 + ed[0]*0.58, sp[1]*0.42 + ed[1]*0.58];
+        const ht = spineThick * (1 - 0.55 * (i / (n - 1))) * 0.5;
+        rings.push([
+          [sp[0], sp[1], -ht],
+          [sp[0], sp[1],  ht],
+          [mid[0], mid[1], ht * 0.92],
+          [ed[0], ed[1], 0],
+          [mid[0], mid[1], -ht * 0.92],
+        ]);
+      }
+      const cols = [colSpine, colSpine, colEdge, colEdge, colSpine];
+      for (let i = 0; i < n - 1; i++) {
+        const r0 = rings[i], r1 = rings[i + 1];
+        for (let k = 0; k < 5; k++) {
+          const kn = (k + 1) % 5;
+          this.pushQuad(r0[k], r0[kn], r1[kn], r1[k], cols[k], mat);
+        }
+      }
+      const tip = [edgePts[n-1][0], edgePts[n-1][1], 0];
+      const last = rings[n - 1];
+      for (let k = 0; k < 5; k++) {
+        const kn = (k + 1) % 5;
+        this.pushTri(last[k], last[kn], tip, colEdge, mat);
+      }
+    }
+    build(gl) {
+      const nVerts = this.pos.length / 3;
+      const acc = new Map(), keys = new Array(nVerts);
+      for (let i = 0; i < nVerts; i++) {
+        const k = `${Math.round(this.pos[i*3]*800)},${Math.round(this.pos[i*3+1]*800)},${Math.round(this.pos[i*3+2]*800)}`;
+        keys[i] = k;
+        let v = acc.get(k);
+        if (!v) { v = [0,0,0]; acc.set(k, v); }
+        v[0] += this.norm[i*3]; v[1] += this.norm[i*3+1]; v[2] += this.norm[i*3+2];
+      }
+      const outNorm = new Float32Array(this.pos.length);
+      for (let i = 0; i < nVerts; i++) {
+        const v = V3.norm(acc.get(keys[i]));
+        outNorm[i*3] = v[0]; outNorm[i*3+1] = v[1]; outNorm[i*3+2] = v[2];
+      }
+      const mk = (arr) => {
+        const b = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, b);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.STATIC_DRAW);
+        return b;
+      };
+      return {
+        count: nVerts,
+        posBuf: mk(this.pos), normBuf: mk(this.norm), outNormBuf: mk(outNorm),
+        colBuf: mk(this.col), matBuf: mk(this.mat)
+      };
+    }
+  }
+
+  // ===== WebGL & 3渲2 Shaders =====
+  const canvas = document.getElementById('glCanvas');
+  const gl = canvas.getContext('webgl', { antialias: true });
+
+  function compile(vs, fs) {
+    const mk = (t, s) => { const sh = gl.createShader(t); gl.shaderSource(sh, s); gl.compileShader(sh); return sh; };
+    const p = gl.createProgram();
+    gl.attachShader(p, mk(gl.VERTEX_SHADER, vs));
+    gl.attachShader(p, mk(gl.FRAGMENT_SHADER, fs));
+    gl.linkProgram(p);
+    return p;
+  }
+
+  const celProg = compile(`
+    attribute vec3 aPos, aNorm, aCol;
+    attribute vec2 aMat;
+    uniform mat4 uModel, uViewProj;
+    uniform mat3 uNormMat;
+    varying vec3 vWp, vN, vC;
+    varying vec2 vMat;
+    void main() {
+      vec4 wp = uModel * vec4(aPos, 1.0);
+      vWp = wp.xyz; vN = normalize(uNormMat * aNorm); vC = aCol; vMat = aMat;
+      gl_Position = uViewProj * wp;
+    }
+  `, `
+    precision mediump float;
+    varying vec3 vWp, vN, vC;
+    varying vec2 vMat;
+    uniform vec3 uLight, uCam, uShadowTint, uRim;
+    void main() {
+      if (vMat.y < -0.5) { gl_FragColor = vec4(vC, 1.0); return; }
+      vec3 N = normalize(vN), L = normalize(uLight), V = normalize(uCam - vWp);
+      float ndl = dot(N, L);
+      float b1 = smoothstep(-0.07, -0.01, ndl);
+      float b2 = smoothstep(0.43, 0.50, ndl);
+      vec3 c = mix(vC * uShadowTint, vC * 0.96, b1);
+      c = mix(c, min(vC * 1.14 + 0.03, vec3(1.0)), b2);
+      vec3 H = normalize(L + V);
+      float sp = pow(max(dot(N, H), 0.0), 26.0);
+      c += vec3(1.0, 0.98, 0.94) * smoothstep(0.50, 0.58, sp) * vMat.x * 0.72;
+      float rim = smoothstep(0.49, 0.60, pow(1.0 - max(dot(N, V), 0.0), 3.0)) * smoothstep(-0.2, 0.4, ndl + 0.42);
+      c = mix(c, uRim, rim * 0.38);
+      c = mix(c, min(vC * 1.35 + 0.08, vec3(1.0)), max(vMat.y, 0.0));
+      gl_FragColor = vec4(c, 1.0);
+    }
+  `);
+
+  const outProg = compile(`
+    attribute vec3 aPos, aOutNorm;
+    uniform mat4 uModel, uViewProj;
+    uniform mat3 uNormMat;
+    uniform float uOutline;
+    void main() {
+      vec4 wp = uModel * vec4(aPos, 1.0);
+      wp.xyz += normalize(uNormMat * aOutNorm) * uOutline;
+      gl_Position = uViewProj * wp;
+    }
+  `, `
+    precision mediump float;
+    uniform vec3 uOutCol;
+    void main() { gl_FragColor = vec4(uOutCol, 1.0); }
+  `);
+
+  const shadProg = compile(`
+    attribute vec3 aPos;
+    uniform mat4 uModel, uViewProj;
+    uniform vec3 uLight;
+    void main() {
+      vec4 wp = uModel * vec4(aPos, 1.0);
+      float t = max(wp.y, 0.0) / max(uLight.y, 0.25);
+      wp.x -= uLight.x * t; wp.z -= uLight.z * t; wp.y = 0.002;
+      gl_Position = uViewProj * wp;
+    }
+  `, `
+    precision mediump float;
+    uniform vec4 uShadCol;
+    void main() { gl_FragColor = uShadCol; }
+  `);
+
+  const fxProg = compile(`
+    attribute vec3 aPos;
+    attribute vec4 aCol;
+    uniform mat4 uViewProj;
+    varying vec4 vC;
+    void main() {
+      vC = aCol;
+      gl_Position = uViewProj * vec4(aPos, 1.0);
+    }
+  `, `
+    precision mediump float;
+    varying vec4 vC;
+    void main() { gl_FragColor = vC; }
+  `);
+
+  // ===== Build Exact Character & War-Scythe Meshes =====
+  const HEAD_R = 0.35;
+  const headMb = new MeshBuilder();
+  headMb.addEllipsoid(0, 0, 0, HEAD_R, HEAD_R, HEAD_R, 20, 26, [0.93, 0.94, 0.96], [0, 0]);
+  const headMesh = headMb.build(gl);
+
+  const bodyMb = new MeshBuilder();
+  bodyMb.addSmoothCone([
+    [0.00, 0.00], [0.34, 0.00], [0.39, 0.016], [0.42, 0.048], [0.425, 0.095],
+    [0.332, 0.36], [0.220, 0.68], [0.115, 0.98], [0.09, 1.02], [0.00, 1.04],
+  ], 30, [0.24, 0.31, 0.45], [0, 0]);
+  const bodyMesh = bodyMb.build(gl);
+
+  const eyeMb = new MeshBuilder();
+  eyeMb.addEllipsoid(0, 0, 0, 0.044, 0.068, 0.024, 10, 14, [0.06, 0.06, 0.08], [0, -1]);
+  const eyeMesh = eyeMb.build(gl);
+
+  const EDGE    = [0.95, 0.97, 1.00];
+  const STEEL   = [0.76, 0.80, 0.86];
+  const DSTEEL  = [0.46, 0.50, 0.57];
+  const GUNMET  = [0.22, 0.25, 0.30];
+  const CHARC   = [0.14, 0.16, 0.20];
+  const BRASS   = [0.85, 0.67, 0.32];
+  const GRIP    = [0.20, 0.15, 0.14];
+  const CRIMSON = [0.74, 0.14, 0.20];
+
+  const scytheMb = new MeshBuilder();
+  const shaftPts = [
+    [ 0.00, -0.95, 0], [ 0.00, -0.35, 0], [ 0.00,  0.20, 0],
+    [ 0.00,  0.55, 0], [-0.04,  0.775, 0], [-0.08,  1.00, 0],
+  ];
+  scytheMb.addTube(shaftPts, [0.018, 0.021, 0.022, 0.023, 0.025, 0.027], 8, CHARC, [0.70, 0]);
+  scytheMb.addCyl(0.0, -0.18, 0, 0.0265, 0.0265, 0.34, 8, GRIP,  [0.14, 0]);
+  scytheMb.addCyl(0.0,  0.00, 0, 0.032,  0.030,  0.024, 8, BRASS, [0.88, 0]);
+  scytheMb.addCyl(0.0, -0.36, 0, 0.030,  0.032,  0.024, 8, BRASS, [0.88, 0]);
+  scytheMb.addCyl(0.0,  0.34, 0, 0.0275, 0.0275, 0.28, 8, GRIP,  [0.14, 0]);
+  scytheMb.addCyl(0.0,  0.49, 0, 0.033,  0.031,  0.026, 8, BRASS, [0.88, 0]);
+  scytheMb.addBox(-0.040, 0.775, 0, 0.014, 0.38, 0.012, DSTEEL, [0.84, 0], 0, 0, 0.176);
+  scytheMb.addCyl(0.0, -0.98, 0, 0.028, 0.020, 0.06, 8, BRASS, [0.88, 0]);
+  scytheMb.addCyl(0.0, -1.14, 0, 0.001, 0.032, 0.28, 4, EDGE,  [0.97, 0], 0, 0, 0, false);
+  scytheMb.addTaperBox(-0.082, 0.99, 0, 0.062, 0.042, 0.092, 0.038, 0.105, GUNMET, [0.82, 0], 0, 0, 0.176);
+  scytheMb.addBox(-0.080, 1.005, 0, 0.102, 0.022, 0.046, BRASS, [0.88, 0], 0, 0, 0.176);
+
+  const rSp = [[-0.42, 0.86], [-0.31, 0.955], [-0.19, 1.020], [-0.07, 1.045]];
+  const rEd = [[-0.42, 0.86], [-0.28, 0.920], [-0.17, 0.960], [-0.07, 0.972]];
+  const rRings = rSp.map((sp, i) => {
+    const ed = rEd[i];
+    const mid = [sp[0]*0.42 + ed[0]*0.58, sp[1]*0.42 + ed[1]*0.58];
+    const ht = 0.011 * (i / (rSp.length - 1));
+    return [
+      [sp[0], sp[1], -ht], [sp[0], sp[1], ht],
+      [mid[0], mid[1], ht * 0.92], [ed[0], ed[1], 0], [mid[0], mid[1], -ht * 0.92]
+    ];
+  });
+  const rCols = [DSTEEL, DSTEEL, EDGE, EDGE, DSTEEL];
+  for (let i = 0; i < rRings.length - 1; i++) {
+    for (let k = 0; k < 5; k++) {
+      const kn = (k + 1) % 5;
+      scytheMb.pushQuad(rRings[i][k], rRings[i][kn], rRings[i+1][kn], rRings[i+1][k], rCols[k], [0.97, 0]);
+    }
+  }
+
+  const sp1 = [], ed1 = [];
+  const bN = 20;
+  for (let i = 0; i <= bN; i++) {
+    const u = i / bN;
+    const sx = -0.07 + u * 1.30;
+    const sy = 1.045 + 0.088 * Math.sin(u * Math.PI * 0.82) - Math.pow(u, 2.0) * 0.485;
+    const heelBlend = Math.min(1.0, 0.62 + u * 3.8);
+    const w = 0.155 * heelBlend * (0.90 + 0.18 * Math.sin(u * Math.PI)) * (1 - Math.pow(u, 1.32));
+    const ex = sx - 0.042 * Math.sin(u * Math.PI);
+    const ey = sy - Math.max(w, 0.002);
+    sp1.push([sx, sy]);
+    ed1.push([ex, ey]);
+  }
+  scytheMb.addCurvedBlade(sp1, ed1, 0.021, STEEL, EDGE, [0.98, 0]);
+
+  const fullSpine = [
+    ...rSp.slice(1).map(([x, y]) => [x, y + 0.006, 0]),
+    ...sp1.slice(1, 17).map(([x, y], i) => [x, y + 0.009 * (1 - i / 17), 0]),
+  ];
+  const fullSpineR = [
+    0.006, 0.011, 0.015,
+    ...sp1.slice(1, 17).map((_, i) => 0.0155 * (1 - i / 18) + 0.003),
+  ];
+  scytheMb.addTube(fullSpine, fullSpineR, 8, CHARC, [0.80, 0]);
+  const fullerPts = sp1.slice(1, 15).map(([x, y]) => [x, y - 0.022, 0]);
+  scytheMb.addTube(fullerPts, 0.0042, 6, CRIMSON, [0.3, 0.65]);
+  const scytheMesh = scytheMb.build(gl);
+
+  const dynPosBuf = gl.createBuffer();
+  const dynColBuf = gl.createBuffer();
+
+  // ===== Argalia Graceful Scythe Kinematic Rig =====
+  const GRIP_SHIFT_Y = 0.18;
+  const TIP_LOCAL = [1.23, 0.605, 0];
+  const GRIP_LOCAL = [0, -GRIP_SHIFT_Y, 0];
+  const TIP_VEC = V3.sub(TIP_LOCAL, GRIP_LOCAL);
+  const TIP_DIST = Math.hypot(TIP_VEC[0], TIP_VEC[1]);
+  const BLADE_RAY = V3.norm(TIP_VEC);
+
+  function dirBladeToPose(handPos, shaftArr, bladeArr) {
+    const shaftDir = V3.norm(shaftArr);
+    const rawB = V3.norm(bladeArr);
+    const bladeDir = V3.norm(V3.sub(rawB, V3.scale(shaftDir, V3.dot(rawB, shaftDir))));
+    const zAxis = V3.norm(V3.cross(bladeDir, shaftDir));
+    return { handPos, quat: basisToQuat(bladeDir, shaftDir, zAxis) };
+  }
+
+  function evalScythePlane(cfg, angle, wristOff = 0, coneTilt = 0, shaftLag = 0.94, handROverride = null) {
+    let P = m4Mul(m4RotX(cfg.pitch || 0), m4RotZ(cfg.roll || 0));
+    if (cfg.yaw) P = m4Mul(m4RotY(cfg.yaw), P);
+    const uRight = xformDir(P, [-1, 0, 0]);
+    const uFwd   = xformDir(P, [ 0, 0, 1]);
+    const uNorm  = xformDir(P, [ 0, 1, 0]);
+
+    const hR = handROverride !== null ? handROverride : cfg.handR;
+    const handPos = V3.add(
+      cfg.center,
+      V3.add(V3.scale(uRight, Math.sin(-angle) * hR), V3.scale(uFwd, Math.cos(angle) * hR))
+    );
+
+    const es = cfg.edgeSign || 1;
+    const ba = angle + wristOff;
+    const sa = ba - shaftLag * es;
+
+    let shaftDir = V3.add(V3.scale(uRight, Math.sin(-sa)), V3.scale(uFwd, Math.cos(sa)));
+    if (coneTilt !== 0) shaftDir = V3.norm(V3.add(shaftDir, V3.scale(uNorm, coneTilt)));
+
+    let bladeDir = V3.add(V3.scale(uRight, -Math.cos(sa) * es), V3.scale(uFwd, -Math.sin(sa) * es));
+    bladeDir = V3.norm(V3.sub(bladeDir, V3.scale(shaftDir, V3.dot(bladeDir, shaftDir))));
+    const zAxis = V3.norm(V3.cross(bladeDir, shaftDir));
+    return { handPos, quat: basisToQuat(bladeDir, shaftDir, zAxis) };
+  }
+
+  function evalIdleStance(breath = 0, sway = 0) {
+    return dirBladeToPose(
+      [-0.48 + sway * 0.014, 0.96 + breath * 0.022, 0.08 + sway * 0.010],
+      [-0.24 + sway * 0.022, 0.78 + breath * 0.02, -0.58],
+      [0.30, -0.18 + breath * 0.015, 0.94]
+    );
+  }
+
+  function blendScythePolar(from, to, t, arcRadius = 0.74) {
+    const a0 = Math.atan2(from.handPos[0], from.handPos[2]);
+    const a1 = Math.atan2(to.handPos[0], to.handPos[2]);
+    let da = a1 - a0;
+    if (da > Math.PI) da -= Math.PI * 2;
+    if (da < -Math.PI) da += Math.PI * 2;
+    if (Math.abs(da) > 1.55) {
+      const midA = a0 + da * 0.5;
+      if (Math.cos(midA) < 0.0) {
+        da = da > 0 ? da - Math.PI * 2 : da + Math.PI * 2;
+      }
+    }
+    const a = a0 + da * t;
+
+    const r0 = Math.hypot(from.handPos[0], from.handPos[2]);
+    const r1 = Math.hypot(to.handPos[0], to.handPos[2]);
+    const s = Math.sin(t * Math.PI);
+    const sEarly = Math.pow(s, 0.68);
+    const outBoost = Math.abs(da) > 1.2 ? 0.34 : 0.22;
+    const r = Math.max(lerp(r0, r1, t) + sEarly * outBoost, arcRadius * sEarly + lerp(r0, r1, t) * (1 - sEarly));
+    const y = lerp(from.handPos[1], to.handPos[1], t) + (Math.abs(da) > 1.2 ? 0.14 : 0.08) * s;
+    const handPos = [Math.sin(a) * r, y, Math.cos(a) * r];
+
+    const m0 = quatToM4(from.quat), m1 = quatToM4(to.quat);
+    const x0 = [m0[0], m0[1], m0[2]], y0 = [m0[4], m0[5], m0[6]];
+    const x1 = [m1[0], m1[1], m1[2]], y1 = [m1[4], m1[5], m1[6]];
+
+    const radOut = [Math.sin(a), 0, Math.cos(a)];
+    const tanSide = [-Math.cos(a), 0, Math.sin(a)];
+    let shaftSum = V3.add(V3.scale(y0, 1 - t), V3.scale(y1, t));
+    if (Math.hypot(...shaftSum) < 0.25) shaftSum = V3.add(shaftSum, V3.scale(tanSide, 0.8));
+    let shaftDir = V3.norm(shaftSum);
+    const radDot = V3.dot(shaftDir, radOut);
+    if (Math.abs(radDot) > 0.12) {
+      const tanSign = V3.dot(shaftDir, tanSide) >= 0 ? 1 : -1;
+      const push = (Math.abs(radDot) - 0.12) * sEarly;
+      const signR = radDot >= 0 ? 1 : -1;
+      shaftDir = V3.norm(V3.add(
+        V3.sub(shaftDir, V3.scale(radOut, signR * push * 1.35)),
+        V3.add(V3.scale(tanSide, tanSign * push * 0.95), [0, push * 0.35, 0])
+      ));
+    }
+
+    let px0 = V3.sub(x0, V3.scale(shaftDir, V3.dot(x0, shaftDir)));
+    let px1 = V3.sub(x1, V3.scale(shaftDir, V3.dot(x1, shaftDir)));
+    if (Math.hypot(...px0) < 0.08) px0 = V3.cross([0, 1, 0], shaftDir);
+    if (Math.hypot(...px1) < 0.08) px1 = V3.cross([0, 1, 0], shaftDir);
+    px0 = V3.norm(px0);
+    px1 = V3.norm(px1);
+
+    let bladeSum = V3.add(V3.scale(px0, 1 - t), V3.scale(px1, t));
+    if (V3.dot(px0, px1) < -0.25 || Math.hypot(...bladeSum) < 0.35) {
+      const upRef = V3.norm(V3.add([0, 0.88, 0], V3.scale(radOut, 0.48)));
+      let upPerp = V3.sub(upRef, V3.scale(shaftDir, V3.dot(upRef, shaftDir)));
+      if (Math.hypot(...upPerp) < 0.1) upPerp = V3.cross(shaftDir, [0, 0, 1]);
+      bladeSum = V3.add(bladeSum, V3.scale(V3.norm(upPerp), s * 1.15));
+    }
+    let bladeDir = V3.sub(bladeSum, V3.scale(shaftDir, V3.dot(bladeSum, shaftDir)));
+    bladeDir = V3.norm(bladeDir);
+    const zAxis = V3.norm(V3.cross(bladeDir, shaftDir));
+
+    return { handPos, quat: basisToQuat(bladeDir, shaftDir, zAxis) };
+  }
+
+  // ===== 1. 大招 · 紫月终章 (4-Beat High-Tension Argalia Symphony!) =====
+  // Beat 1 (0.00..0.44): 静极屏息 · 退步压势 + 收缩聚能紫环 + 镰尖星芒蓄压
+  // Beat 2 (0.44..0.88): 迅雷交叉双闪切 (极速前滑右上挑 + 瞬接极速右下重斜断！)
+  // Beat 3 (0.88..1.38): 高空悬月 · 腾空0.62m 顶点静滞0.20s + 巨型十字紫星闪耀！
+  // Beat 4 (1.38..2.46): 落幕裁决 · 俯冲落地360°双层裂空大周天 + 3道水平环射紫月波 + 三重地面冲击环 + 指挥家谢幕定锋！
+  const ULT_B1_END = 0.44;
+  const ULT_S1 = {
+    tWind: 0.04, tSlash: 0.19, tHold: 0.22, dur: 0.22,
+    plane: { center: [0.06, 1.04, 0.18], handR: 0.66, roll: +0.36, pitch: -0.04, yaw: -0.04, edgeSign: +1 },
+    a0: -1.86, aPeak: +1.56, aEnd: +1.64,
+    w0: -0.28, wPeak: +0.20, wEnd: +0.14,
+    tilt0: -0.04, tiltPeak: +0.08, tiltEnd: +0.06,
+    lag0: 0.94, lagPeak: 1.00, lagEnd: 0.96,
+    bodyWindYaw: -0.58, bodyEndYaw: +0.52, bodyLean: +0.14, bodyRollPeak: -0.07,
+    stepBack: 0.0, stepFwd: +0.72, hopApex: 0.06,
+    power: 1.28, trailSpan: 0.280, snap: true,
+    windLabel: '终章Ⅱ · 迅雷启奏', slashLabel: '终章Ⅱ · 闪切交响（上）', holdLabel: '终章Ⅱ · 瞬转'
+  };
+  const ULT_S2 = {
+    tWind: 0.05, tSlash: 0.20, tHold: 0.24, dur: 0.24,
+    plane: { center: [-0.02, 1.06, 0.18], handR: 0.66, roll: +0.28, pitch: 0.06, yaw: 0.04, edgeSign: -1 },
+    a0: +1.96, aPeak: -1.86, aEnd: -1.96,
+    w0: +0.32, wPeak: -0.22, wEnd: -0.14,
+    tilt0: +0.12, tiltPeak: -0.04, tiltEnd: -0.04,
+    lag0: 0.94, lagPeak: 1.02, lagEnd: 0.96,
+    bodyWindYaw: +0.58, bodyEndYaw: -0.56, bodyLean: +0.16, bodyRollPeak: +0.08,
+    stepBack: 0.0, stepFwd: +0.44, hopApex: 0.04,
+    power: 1.36, trailSpan: 0.300, snap: true,
+    windLabel: '终章Ⅱ · 瞬翻', slashLabel: '终章Ⅱ · 闪切交响（下）', holdLabel: '终章Ⅱ · 蓄跃'
+  };
+  const ULT_S3_START = ULT_B1_END + ULT_S1.dur + ULT_S2.dur; // 0.90
+  const ULT_APEX_END = ULT_S3_START + 0.48; // 1.38 (leap + breathless freeze!)
+  const ULT_FINALE_CFG = {
+    tDrop: 0.10, tSlash: 0.42, tHold: 0.78, dur: 1.08,
+    plane: { center: [0.0, 0.96, 0.14], handR: 0.70, roll: -0.06, pitch: 0.02, yaw: 0.0, edgeSign: +1 },
+    a0: -2.02, aPeak: +4.22, aEnd: +4.42,
+    w0: -0.32, wPeak: +0.26, wEnd: +0.14,
+    tilt0: 0.08, tiltPeak: 0.00, tiltEnd: 0.00,
+    lag0: 0.96, lagPeak: 1.06, lagEnd: 0.98,
+    bodyWindYaw: -0.64, bodyEndYaw: +5.72,
+    power: 1.62, trailSpan: 0.360
+  };
+  const ULT_DUR = ULT_APEX_END + ULT_FINALE_CFG.dur; // 2.46s
+
+  const ultPoisePose = evalScythePlane(ULT_S1.plane, ULT_S1.a0, ULT_S1.w0, ULT_S1.tilt0, ULT_S1.lag0);
+  const ultS1Exit = evalScythePlane(ULT_S1.plane, ULT_S1.aEnd, ULT_S1.wEnd, ULT_S1.tiltEnd, ULT_S1.lagEnd);
+  const ultS2Exit = evalScythePlane(ULT_S2.plane, ULT_S2.aEnd, ULT_S2.wEnd, ULT_S2.tiltEnd, ULT_S2.lagEnd);
+  // Dramatic high-overhead conductor poised pose during apex hangtime!
+  const ultApexPose = dirBladeToPose([-0.58, 1.30, -0.06], [-0.30, 0.84, -0.45], [0.76, 0.44, 0.48]);
+  const ultFinaleStartPose = evalScythePlane(ULT_FINALE_CFG.plane, ULT_FINALE_CFG.a0, ULT_FINALE_CFG.w0, ULT_FINALE_CFG.tilt0, ULT_FINALE_CFG.lag0);
+  const ultFinaleHoldPose = evalScythePlane(ULT_FINALE_CFG.plane, ULT_FINALE_CFG.aEnd, ULT_FINALE_CFG.wEnd, ULT_FINALE_CFG.tiltEnd, ULT_FINALE_CFG.lagEnd);
+
+  function evalUltimate(t) {
+    const idleW = evalIdleStance(0, 0);
+    let weapon, bodyYaw, bodyPitch, bodyRoll, squash = 1.0, rootZ = 0, rootY = 0;
+    let phase = '', phaseKey = 'rec', slashActive = 0;
+    let rings = [], glints = [], waves = [], camShake = 0;
+
+    if (t < ULT_B1_END) {
+      // Beat 1: Breathless conductor inhale — slow step back, inward-collapsing charge rings + crescent star glint!
+      phase = '终章Ⅰ · 屏息凝响'; phaseKey = 'wind';
+      const raw = t / ULT_B1_END;
+      const u = easeInOutCubic(raw);
+      const vib = raw > 0.55 ? Math.sin(raw * 52) * 0.008 * (raw - 0.55) : 0;
+      weapon = blendScythePolar(idleW, ultPoisePose, u, 0.72);
+      bodyYaw = lerp(-0.26, -0.58, u);
+      bodyPitch = lerp(0.02, -0.11, u);
+      bodyRoll = lerp(0, -0.06, u);
+      squash = lerp(1.0, 0.90, easeOutCubic(raw)) + vib;
+      rootZ = lerp(0, -0.22, u);
+      // Inward-collapsing violet charge rings around character!
+      rings.push({ center: [0, 0.02, rootZ], progress: 1.0 - raw, maxR: 2.15, thin: true, inward: true });
+      if (raw > 0.35) {
+        const wm = m4Mul(quatToM4(weapon.quat, [weapon.handPos[0], weapon.handPos[1], weapon.handPos[2] + rootZ]), m4Trans(0, GRIP_SHIFT_Y, 0));
+        glints.push({ center: xformPt(wm, TIP_LOCAL), size: 0.42 * Math.sin(((raw - 0.35) / 0.65) * Math.PI), rot: raw * 1.4 });
+      }
+    } else if (t < ULT_B1_END + ULT_S1.dur) {
+      // Beat 2a: Blazing dash-in diagonal upward slash!
+      const p = evalPlaneSkill(ULT_S1, t - ULT_B1_END, { entryWeapon: ultPoisePose, entryYaw: -0.58, baseZ: -0.22, returnToOrigin: false, returnToIdle: false });
+      return { ...p, rings, glints, waves, camShake: p.slashActive ? 0.025 : 0 };
+    } else if (t < ULT_S3_START) {
+      // Beat 2b: Instant razor cross-cut downward!
+      const p = evalPlaneSkill(ULT_S2, t - (ULT_B1_END + ULT_S1.dur), { entryWeapon: ultS1Exit, entryYaw: ULT_S1.bodyEndYaw, baseZ: -0.22 + ULT_S1.stepFwd, returnToOrigin: false, returnToIdle: false });
+      return { ...p, rings, glints, waves, camShake: p.slashActive ? 0.032 : 0 };
+    } else if (t < ULT_APEX_END) {
+      // Beat 3: Dramatic high leap (0.62m) + breathless 0.22s midair freeze with blazing violet cross star!
+      const lt = t - ULT_S3_START;
+      const baseZ = -0.22 + ULT_S1.stepFwd + ULT_S2.stepFwd; // +0.94
+      const tRise = 0.24;
+      if (lt < tRise) {
+        phase = '终章Ⅲ · 凌空腾跃'; phaseKey = 'wind';
+        const u = easeOutCubic(lt / tRise);
+        weapon = blendScythePolar(ultS2Exit, ultApexPose, u, 0.74);
+        bodyYaw = lerp(ULT_S2.bodyEndYaw, -0.44, u);
+        bodyPitch = lerp(0.14, -0.14, u);
+        bodyRoll = lerp(0.05, -0.08, u);
+        squash = lerp(1.06, 0.96, u);
+        rootZ = lerp(baseZ, baseZ + 0.16, u);
+        rootY = lerp(0, 0.62, u);
+      } else {
+        phase = '终章Ⅲ · 悬月静滞'; phaseKey = 'hold';
+        const raw = (lt - tRise) / (0.48 - tRise);
+        const hover = Math.sin(raw * Math.PI) * 0.03;
+        weapon = { handPos: [ultApexPose.handPos[0], ultApexPose.handPos[1] + hover, ultApexPose.handPos[2]], quat: ultApexPose.quat };
+        bodyYaw = -0.44 - raw * 0.18;
+        bodyPitch = -0.14;
+        bodyRoll = -0.08;
+        squash = lerp(0.96, 0.90, raw);
+        rootZ = baseZ + 0.16;
+        rootY = 0.62 + hover;
+        // Blazing climax star glint at the high crescent tip + tightening sky halo!
+        const wm = m4Mul(quatToM4(weapon.quat, [weapon.handPos[0], weapon.handPos[1] + rootY, weapon.handPos[2] + rootZ]), m4Trans(0, GRIP_SHIFT_Y, 0));
+        const tipW = xformPt(wm, TIP_LOCAL);
+        const starPulse = Math.pow(Math.sin(raw * Math.PI), 0.55);
+        glints.push({ center: tipW, size: 0.95 * starPulse, rot: raw * 0.9 });
+        rings.push({ center: [0, 0.02, rootZ], progress: 1.0 - raw, maxR: 2.40, thin: true, inward: true });
+      }
+    } else {
+      // Beat 4: Meteoric drop -> 360° Grand Crescent Execution + 3 Radiant Crescent Waves + Triple Ground Rings!
+      const lt = t - ULT_APEX_END;
+      const baseZ = -0.22 + ULT_S1.stepFwd + ULT_S2.stepFwd + 0.16; // +1.10
+      const F = ULT_FINALE_CFG;
+      if (lt < F.tDrop) {
+        phase = '终章Ⅳ · 落幕俯冲'; phaseKey = 'wind';
+        const u = easeInExpo(lt / F.tDrop);
+        weapon = blendScythePolar(ultApexPose, ultFinaleStartPose, u, 0.72);
+        bodyYaw = lerp(-0.62, F.bodyWindYaw, u);
+        bodyPitch = lerp(-0.14, 0.18, u);
+        bodyRoll = lerp(-0.08, -0.05, u);
+        squash = lerp(0.90, 1.12, u);
+        rootZ = lerp(baseZ, baseZ + 0.14, u);
+        rootY = lerp(0.62, 0.0, u);
+      } else if (lt < F.tSlash) {
+        phase = '终章Ⅳ · 紫月裂空裁决'; phaseKey = 'slash';
+        slashActive = 1;
+        const raw = (lt - F.tDrop) / (F.tSlash - F.tDrop);
+        const u = easePirouette(raw);
+        const a = lerp(F.a0, F.aPeak, u);
+        const w = lerp(F.w0, F.wPeak, easeOutCubic(raw));
+        const tilt = lerp(F.tilt0, F.tiltPeak, u);
+        const lag = lerp(F.lag0, F.lagPeak, Math.sin(raw * Math.PI));
+        const hR = F.plane.handR + Math.sin(raw * Math.PI) * 0.09;
+        weapon = evalScythePlane(F.plane, a, w, tilt, lag, hR);
+        bodyYaw = lerp(F.bodyWindYaw, F.bodyEndYaw, u);
+        bodyPitch = lerp(0.18, 0.12, easeOutCubic(raw));
+        bodyRoll = lerp(-0.05, -0.07, u);
+        squash = raw < 0.18 ? lerp(0.84, 1.08, raw / 0.18) : 1.0 + Math.sin(raw * Math.PI) * 0.05;
+        rootZ = baseZ + 0.14 + lerp(0, 0.18, easeOutCubic(raw));
+        rootY = Math.sin(raw * Math.PI) * 0.04;
+        camShake = (1.0 - raw) * 0.065;
+      } else if (lt < F.tHold) {
+        phase = '终章 · 残响谢幕定锋'; phaseKey = 'hold';
+        const raw = (lt - F.tSlash) / (F.tHold - F.tSlash);
+        const u = easeOutCubic(raw);
+        const vib = Math.sin(raw * Math.PI * 4.0) * Math.exp(-raw * 4.5) * 0.018;
+        weapon = evalScythePlane(F.plane, lerp(F.aPeak, F.aEnd, u) + vib, lerp(F.wPeak, F.wEnd, u), 0, lerp(F.lagPeak, F.lagEnd, u));
+        bodyYaw = F.bodyEndYaw + Math.sin(raw * Math.PI) * 0.025;
+        bodyPitch = lerp(0.12, 0.05, u);
+        bodyRoll = lerp(-0.07, -0.02, u);
+        squash = lerp(0.95, 1.0, u);
+        rootZ = baseZ + 0.32 + Math.sin(raw * Math.PI) * 0.015;
+        rootY = 0;
+      } else {
+        phase = '收势 · 从容归位'; phaseKey = 'rec';
+        const raw = (lt - F.tHold) / (F.dur - F.tHold);
+        const u = easeInOutCubic(raw);
+        weapon = blendScythePolar(ultFinaleHoldPose, idleW, u, 0.72);
+        bodyYaw = lerp(normAngle(F.bodyEndYaw), -0.26, u);
+        bodyPitch = lerp(0.05, 0.02, u);
+        bodyRoll = lerp(-0.02, 0, u);
+        rootZ = lerp(baseZ + 0.32, 0, u);
+        rootY = 0;
+      }
+
+      // Climax shockwave rings & 3 outward-radiating horizontal violet crescent waves on finale execution!
+      const tBurst = lt - (F.tDrop + 0.04);
+      if (tBurst > 0 && tBurst < 0.72) {
+        const bp = tBurst / 0.72;
+        const cz = baseZ + 0.24;
+        rings.push({ center: [0, 0.02, cz], progress: bp, maxR: 3.55, thin: false, grand: true });
+        if (tBurst > 0.08 && tBurst < 0.62) {
+          rings.push({ center: [0, 0.04, cz], progress: (tBurst - 0.08) / 0.54, maxR: 2.70, thin: true });
+        }
+        // 3 radial horizontal violet moon-waves bursting outward!
+        for (let k = 0; k < 3; k++) {
+          const delay = k * 0.045;
+          const wt = tBurst - delay;
+          if (wt > 0 && wt < 0.54) {
+            const ang = -0.62 + k * 0.62;
+            waves.push({
+              origin: [Math.sin(ang) * 0.9, 0.92 + (k - 1) * 0.08, cz + Math.cos(ang) * 0.9],
+              dir: [Math.sin(ang), 0.02, Math.cos(ang)],
+              roll: Math.PI * 0.5 + (k - 1) * 0.14, // Wide horizontal crescent waves!
+              age: wt, dur: 0.54, speed: 6.4, radius: 1.05, spanRad: 1.45
+            });
+          }
+        }
+      }
+    }
+
+    const worldHand = [weapon.handPos[0], weapon.handPos[1] + rootY, weapon.handPos[2] + rootZ];
+    return {
+      rootPos: [0, rootY, rootZ], bodyYaw, bodyPitch, bodyRoll, squash,
+      handPos: worldHand, weaponQuat: weapon.quat,
+      phase, phaseKey, slashActive, rings, glints, waves, camShake
+    };
+  }
+
+  // ===== 2. 勾月曳拉 (Upgraded VFX: Glide Glint + 4-Point Star Lock + 4 Inward Pull Streams!) =====
+  const HOOK_CFG = {
+    tReach: 0.23, tLock: 0.35, tPull: 0.59, tHold: 0.78, dur: 1.06,
+    reachPose: dirBladeToPose([-0.54, 1.06, 0.88], [0.06, 0.08, 0.99], [0.98, -0.08, -0.05]),
+    lockPose:  dirBladeToPose([-0.52, 1.04, 1.02], [-0.04, 0.06, 0.99], [0.99, -0.06, 0.06]),
+    pullPlane: { center: [-0.06, 0.98, 0.14], handR: 0.64, roll: -0.08, pitch: 0.02, yaw: 0.0, edgeSign: -1 },
+    aPullStart: -0.18, aPullEnd: -2.02, aHoldEnd: -2.14
+  };
+
+  function evalHookPull(t) {
+    const idleW = evalIdleStance(0, 0);
+    const holdEndW = evalScythePlane(HOOK_CFG.pullPlane, HOOK_CFG.aHoldEnd, -0.12, 0.06, 0.94);
+
+    let weapon, bodyYaw, bodyPitch, bodyRoll, squash = 1.0, rootZ = 0, rootY = 0;
+    let phase = '收势 · 优雅归位', phaseKey = 'rec', slashActive = 0;
+    let rings = [], glints = [], pullStreams = null, camShake = 0;
+
+    if (t < HOOK_CFG.tReach) {
+      phase = '起势 · 长送探月'; phaseKey = 'wind';
+      const u = easeOutCubic(t / HOOK_CFG.tReach);
+      const bw = blendScythePolar(idleW, HOOK_CFG.reachPose, u, 0.68);
+      weapon = { handPos: [bw.handPos[0], bw.handPos[1] + Math.sin(u * Math.PI) * 0.16, bw.handPos[2]], quat: bw.quat };
+      bodyYaw = lerp(-0.26, -0.14, u);
+      bodyPitch = lerp(0.02, 0.14, u);
+      bodyRoll = lerp(0, -0.04, u);
+      squash = lerp(1.0, 1.04, Math.sin(u * Math.PI));
+      rootZ = lerp(0, 0.34, u);
+    } else if (t < HOOK_CFG.tLock) {
+      phase = '锁刃 · 紫星扣咬'; phaseKey = 'hold';
+      const raw = (t - HOOK_CFG.tReach) / (HOOK_CFG.tLock - HOOK_CFG.tReach);
+      const u = easeOutCubic(raw);
+      weapon = blendScythePolar(HOOK_CFG.reachPose, HOOK_CFG.lockPose, u, 0.68);
+      bodyYaw = lerp(-0.14, -0.22, u);
+      bodyPitch = lerp(0.14, 0.10, u);
+      bodyRoll = -0.04;
+      squash = lerp(1.0, 0.93, Math.sin(raw * Math.PI));
+      rootZ = lerp(0.34, 0.38, u);
+      const wm = m4Mul(quatToM4(weapon.quat, [weapon.handPos[0], weapon.handPos[1], weapon.handPos[2] + rootZ]), m4Trans(0, GRIP_SHIFT_Y, 0));
+      const tipW = xformPt(wm, TIP_LOCAL);
+      // Crisp 4-point violet star glint + tight lock pulse at exact blade tip!
+      glints.push({ center: tipW, size: 0.72 * Math.sin(raw * Math.PI), rot: raw * 0.65 });
+      rings.push({ center: [tipW[0], 0.02, tipW[2]], progress: raw, maxR: 0.95, thin: true });
+    } else if (t < HOOK_CFG.tPull) {
+      phase = '曳拉 · 回勾破势'; phaseKey = 'slash';
+      slashActive = 1;
+      const raw = (t - HOOK_CFG.tLock) / (HOOK_CFG.tPull - HOOK_CFG.tLock);
+      const u = easeSnapBurst(raw);
+      const pullArcW = evalScythePlane(
+        HOOK_CFG.pullPlane,
+        lerp(HOOK_CFG.aPullStart, HOOK_CFG.aPullEnd, u),
+        lerp(+0.20, -0.20, easeOutCubic(raw)),
+        lerp(0.02, 0.06, u),
+        lerp(0.84, 0.98, u),
+        lerp(0.76, 0.64, u)
+      );
+      weapon = raw < 0.18 ? blendScythePolar(HOOK_CFG.lockPose, pullArcW, easeOutCubic(raw / 0.18), 0.72) : pullArcW;
+      bodyYaw = lerp(-0.22, -0.64, easeOutCubic(raw));
+      bodyPitch = lerp(0.10, -0.10, easeOutCubic(raw));
+      bodyRoll = lerp(-0.04, 0.07, u);
+      squash = 1.0 + Math.sin(raw * Math.PI) * 0.06;
+      rootZ = lerp(0.38, -0.36, easeOutCubic(raw));
+      rootY = Math.sin(raw * Math.PI) * 0.035;
+      camShake = (1.0 - raw) * 0.028;
+      // Directional inward-pulling violet speed streams clearly conveying hook-pull force!
+      pullStreams = { fromZ: 2.75, toZ: rootZ + 0.45, y: 0.96, progress: raw };
+    } else if (t < HOOK_CFG.tHold) {
+      phase = '残响 · 牵引得势'; phaseKey = 'hold';
+      const raw = (t - HOOK_CFG.tPull) / (HOOK_CFG.tHold - HOOK_CFG.tPull);
+      const u = easeOutCubic(raw);
+      const vib = Math.sin(raw * Math.PI * 3.0) * Math.exp(-raw * 4.2) * 0.015;
+      weapon = evalScythePlane(HOOK_CFG.pullPlane, lerp(HOOK_CFG.aPullEnd, HOOK_CFG.aHoldEnd, u) + vib, lerp(-0.20, -0.12, u), 0.06, 0.94);
+      bodyYaw = -0.64 - Math.sin(raw * Math.PI) * 0.025;
+      bodyPitch = lerp(-0.10, -0.05, u);
+      bodyRoll = lerp(0.07, 0.03, u);
+      rootZ = -0.36 - Math.sin(raw * Math.PI) * 0.015;
+      if (raw < 0.45) {
+        pullStreams = { fromZ: 2.40, toZ: rootZ + 0.35, y: 0.96, progress: 0.75 + raw * 0.55 };
+      }
+    } else {
+      phase = '收势 · 优雅归位'; phaseKey = 'rec';
+      const raw = (t - HOOK_CFG.tHold) / (HOOK_CFG.dur - HOOK_CFG.tHold);
+      const u = easeInOutCubic(raw);
+      weapon = blendScythePolar(holdEndW, idleW, u, 0.68);
+      bodyYaw = lerp(-0.64, -0.26, u);
+      bodyPitch = lerp(-0.05, 0.02, u);
+      bodyRoll = lerp(0.03, 0, u);
+      rootZ = lerp(-0.36, 0, u);
+    }
+
+    const worldHand = [weapon.handPos[0], weapon.handPos[1] + rootY, weapon.handPos[2] + rootZ];
+    return {
+      rootPos: [0, rootY, rootZ], bodyYaw, bodyPitch, bodyRoll, squash,
+      handPos: worldHand, weaponQuat: weapon.quat,
+      phase, phaseKey, slashActive, rings, glints, pullStreams, waves: [], camShake
+    };
+  }
+
+  // ===== 3. 步月退割 (Backstep Outer Reap) =====
+  const BACKSTEP_CFG = {
+    tWind: 0.16, tSlash: 0.36, tHold: 0.54, dur: 0.88,
+    plane: { center: [0.0, 0.90, 0.16], handR: 0.64, roll: +0.12, pitch: -0.02, yaw: 0.0, edgeSign: -1 },
+    a0: +1.84, aPeak: -1.86, aEnd: -2.02,
+    w0: +0.28, wPeak: -0.22, wEnd: -0.14,
+    tilt0: -0.04, tiltPeak: 0.06, tiltEnd: 0.06,
+    lag0: 0.92, lagPeak: 1.00, lagEnd: 0.96,
+    bodyWindYaw: +0.52, bodyEndYaw: -0.58, bodyLean: -0.08, bodyRollPeak: +0.07,
+    stepBack: +0.06, stepFwd: -0.78, hopApex: 0.15,
+    power: 1.15, trailSpan: 0.210,
+    windLabel: '起势 · 蓄步沉刃', slashLabel: '退割 · 步月外掠', holdLabel: '残响 · 控距定步'
+  };
+
+  // ===== 4. 战技 · 滑步挑月 (Weapon Art: Dash Diagonal Cut -> Seamless Bottom-to-Top Uppercut Launching 3 Crescent Waves!) =====
+  // Part A: 长滑步斜斩 (R-high -> L-low, landing cleanly in low-left crouched poise!)
+  const ART_DASH = {
+    tWind: 0.20, tSlash: 0.40, tHold: 0.48, dur: 0.48,
+    isDash: true,
+    plane: { center: [0.0, 0.96, 0.18], handR: 0.64, roll: -0.26, pitch: 0.06, yaw: -0.04, edgeSign: +1 },
+    a0: -2.14, aPeak: +1.82, aEnd: +1.92,
+    w0: -0.34, wPeak: +0.22, wEnd: +0.14,
+    tilt0: 0.14, tiltPeak: -0.04, tiltEnd: -0.04,
+    lag0: 0.94, lagPeak: 1.02, lagEnd: 0.96,
+    bodyWindYaw: -0.66, bodyEndYaw: +0.54, bodyLean: +0.18, bodyRollPeak: -0.08,
+    stepBack: -0.16, stepFwd: +1.18, hopApex: 0.05,
+    power: 1.24, trailSpan: 0.220,
+    windLabel: '战技Ⅰ · 拖镰凝势', slashLabel: '战技Ⅰ · 残响滑步斩', holdLabel: '战技Ⅰ · 沉锋蓄挑'
+  };
+  // Part B: 无缝衔接 · 直接在左侧身(+X)由正面前低位呈约 80° 向右上大幅上挑 + 齐射 3 道紫月剑气波！
+  // Keeps hand cleanly on character's LEFT flank (+X) where Part 1 ended — zero cross-body shift!
+  // roll = -1.38 rad (-79°): uRight = [-0.19, +0.98, 0] -> rips steeply UP-RIGHT at ~80°!
+  const ART_RISE = {
+    tWind: 0.11, tSlash: 0.31, tHold: 0.64, dur: 0.95,
+    plane: { center: [+0.50, 1.36, 0.36], handR: 0.48, roll: -1.38, pitch: 0.04, yaw: 0.0, edgeSign: -1 },
+    a0: +0.28, aPeak: -1.54, aEnd: -1.68,
+    w0: +0.10, wPeak: -0.20, wEnd: -0.12,
+    tilt0: +0.06, tiltPeak: -0.04, tiltEnd: -0.02,
+    lag0: 0.80, lagPeak: 0.92, lagEnd: 0.90,
+    bodyWindYaw: +0.50, bodyEndYaw: -0.18, bodyLean: -0.10, bodyRollPeak: -0.06,
+    stepBack: -0.03, stepFwd: +0.24, hopApex: 0.16,
+    power: 1.40, trailSpan: 0.255, snap: true,
+    windLabel: '战技Ⅱ · 左侧沉锋蓄挑', slashLabel: '战技Ⅱ · 左侧80°升月三连剑气', holdLabel: '战技 · 紫月余韵定格'
+  };
+  const artDashExit = evalScythePlane(ART_DASH.plane, ART_DASH.aEnd, ART_DASH.wEnd, ART_DASH.tiltEnd, ART_DASH.lagEnd);
+  const ART_DUR = ART_DASH.dur + ART_RISE.dur; // 1.40s
+
+  function evalPlaneSkill(s, t, opts = {}) {
+    const startW = opts.entryWeapon || evalIdleStance(0, 0);
+    const startYaw = opts.entryYaw !== undefined ? opts.entryYaw : -0.26;
+    const baseZ = opts.baseZ || 0;
+    const returnToOrigin = opts.returnToOrigin !== false;
+    const returnToIdle = opts.returnToIdle !== false;
+
+    const windEndW = evalScythePlane(s.plane, s.a0, s.w0, s.tilt0, s.lag0);
+    const holdEndW = evalScythePlane(s.plane, s.aEnd, s.wEnd, s.tiltEnd, s.lagEnd);
+    const idleW = evalIdleStance(0, 0);
+
+    let weapon, bodyYaw, bodyPitch, bodyRoll, squash = 1.0, rootZ = baseZ, rootY = 0;
+    let phase = '收势 · 优雅归位', phaseKey = 'rec', slashActive = 0;
+
+    if (t < s.tWind) {
+      phase = s.windLabel; phaseKey = 'wind';
+      const u = easeWindup(t / s.tWind);
+      weapon = blendScythePolar(startW, windEndW, u, 0.72);
+      bodyYaw = lerp(startYaw, s.bodyWindYaw, u);
+      bodyPitch = lerp(0.02, -0.08, u);
+      bodyRoll = lerp(0, s.bodyWindYaw > 0 ? 0.05 : -0.05, u);
+      squash = lerp(1.0, 0.94, Math.sin(u * Math.PI * 0.65));
+      rootZ = baseZ + lerp(0, s.stepBack, u);
+    } else if (t < s.tSlash) {
+      phase = s.slashLabel; phaseKey = 'slash';
+      slashActive = 1;
+      const raw = (t - s.tWind) / (s.tSlash - s.tWind);
+      const u = s.snap ? easeSnapBurst(raw) : easeWaltzSlash(raw);
+      const moveEase = s.isDash ? easeOutExpo(raw) : easeOutCubic(raw);
+      const a = lerp(s.a0, s.aPeak, u);
+      const w = lerp(s.w0, s.wPeak, easeOutCubic(raw));
+      const tilt = lerp(s.tilt0, s.tiltPeak, u);
+      const lag = lerp(s.lag0, s.lagPeak, Math.sin(raw * Math.PI));
+      const hR = s.plane.handR + Math.sin(raw * Math.PI) * (s.power >= 1.3 ? 0.07 : 0.04);
+      weapon = evalScythePlane(s.plane, a, w, tilt, lag, hR);
+      bodyYaw = lerp(s.bodyWindYaw, s.bodyEndYaw, easeOutCubic(raw));
+      bodyPitch = lerp(-0.08, s.bodyLean, easeOutCubic(raw));
+      bodyRoll = lerp(s.bodyWindYaw > 0 ? 0.05 : -0.05, s.bodyRollPeak, u);
+      squash = 1.0 + Math.sin(raw * Math.PI) * 0.06;
+      rootZ = baseZ + lerp(s.stepBack, s.stepFwd, moveEase);
+      rootY = Math.sin(raw * Math.PI) * s.hopApex;
+    } else if (t < s.tHold) {
+      phase = s.holdLabel; phaseKey = 'hold';
+      const raw = (t - s.tSlash) / (s.tHold - s.tSlash);
+      const u = easeOutCubic(raw);
+      const vib = Math.sin(raw * Math.PI * 3.0) * Math.exp(-raw * 4.2) * 0.016;
+      const a = lerp(s.aPeak, s.aEnd, u) + vib;
+      const w = lerp(s.wPeak, s.wEnd, u);
+      const tilt = lerp(s.tiltPeak, s.tiltEnd, u);
+      const lag = lerp(s.lagPeak, s.lagEnd, u);
+      weapon = evalScythePlane(s.plane, a, w, tilt, lag);
+      bodyYaw = s.bodyEndYaw + Math.sin(raw * Math.PI) * (s.plane.edgeSign > 0 ? 0.025 : -0.025);
+      bodyPitch = lerp(s.bodyLean, s.bodyLean * 0.72, u);
+      bodyRoll = lerp(s.bodyRollPeak, s.bodyRollPeak * 0.45, u);
+      squash = lerp(0.96, 1.0, u);
+      rootZ = baseZ + s.stepFwd + Math.sin(raw * Math.PI) * (s.isDash ? 0.035 : 0.015);
+    } else {
+      phase = '收势 · 优雅归位'; phaseKey = 'rec';
+      const raw = (t - s.tHold) / Math.max(0.001, s.dur - s.tHold);
+      const u = easeInOutCubic(raw);
+      const endYawNorm = normAngle(s.bodyEndYaw);
+      weapon = returnToIdle ? blendScythePolar(holdEndW, idleW, u, 0.72) : holdEndW;
+      bodyYaw = returnToIdle ? lerp(endYawNorm, -0.26, u) : s.bodyEndYaw;
+      bodyPitch = returnToIdle ? lerp(s.bodyLean * 0.72, 0.02, u) : s.bodyLean * 0.72;
+      bodyRoll = returnToIdle ? lerp(s.bodyRollPeak * 0.45, 0, u) : 0;
+      rootZ = returnToOrigin ? lerp(baseZ + s.stepFwd, 0, u) : baseZ + s.stepFwd;
+    }
+
+    const worldHand = [weapon.handPos[0], weapon.handPos[1] + rootY, weapon.handPos[2] + rootZ];
+    return {
+      rootPos: [0, rootY, rootZ], bodyYaw, bodyPitch, bodyRoll, squash,
+      handPos: worldHand, weaponQuat: weapon.quat,
+      phase, phaseKey, slashActive, rings: [], glints: [], waves: [], camShake: 0
+    };
+  }
+
+  function evalWeaponArt(t) {
+    if (t < ART_DASH.dur) {
+      return evalPlaneSkill(ART_DASH, t, { baseZ: 0, returnToOrigin: false, returnToIdle: false });
+    }
+    const lt = t - ART_DASH.dur;
+    const p = evalPlaneSkill(ART_RISE, lt, {
+      entryWeapon: artDashExit, entryYaw: ART_DASH.bodyEndYaw,
+      baseZ: ART_DASH.stepFwd, returnToOrigin: true, returnToIdle: true
+    });
+    // Launch 3 crisp ~80° near-vertical violet crescent sword-waves aligned with the up-right rising slash!
+    const launchBase = ART_RISE.tWind + 0.05;
+    const launchZ = ART_DASH.stepFwd + 0.58;
+    const waves = [];
+    const glints = [];
+    const waveSpecs = [
+      { delay: 0.00,  yaw:  0.00, y0: 1.04, roll: -0.17, speed: 7.6, rad: 0.96 }, // Center 80° leading crescent wave
+      { delay: 0.045, yaw: -0.28, y0: 0.96, roll: -0.26, speed: 7.0, rad: 0.86 }, // Right-flank crescent wave
+      { delay: 0.045, yaw: +0.28, y0: 0.96, roll: -0.08, speed: 7.0, rad: 0.86 }, // Left-flank crescent wave
+    ];
+    for (const ws of waveSpecs) {
+      const age = lt - (launchBase + ws.delay);
+      if (age > 0 && age < 0.62) {
+        waves.push({
+          origin: [+0.22 + Math.sin(ws.yaw) * 0.42, ws.y0, launchZ + Math.cos(ws.yaw) * 0.42],
+          dir: [Math.sin(ws.yaw), 0.08, Math.cos(ws.yaw)],
+          roll: ws.roll,
+          age, dur: 0.62, speed: ws.speed, radius: ws.rad, spanRad: 1.58
+        });
+      }
+    }
+    if (lt > launchBase && lt < launchBase + 0.16) {
+      const gp = (lt - launchBase) / 0.16;
+      glints.push({ center: [+0.28, 1.12, launchZ + 0.45], size: 0.72 * Math.sin(gp * Math.PI), rot: gp * 0.8 });
+    }
+    return { ...p, waves, glints, camShake: (lt > launchBase && lt < launchBase + 0.18) ? 0.032 : 0 };
+  }
+
+  // ===== Move Registry =====
+  const MOVES = [
+    {
+      id: 'ult', name: '大招·紫月终章', dur: ULT_DUR,
+      segments: [
+        { len: ULT_B1_END, key: 'wind' },
+        { len: ULT_S1.tWind, key: 'wind' }, { len: ULT_S1.tSlash - ULT_S1.tWind, key: 'slash' }, { len: ULT_S1.dur - ULT_S1.tSlash, key: 'hold' },
+        { len: ULT_S2.tWind, key: 'wind' }, { len: ULT_S2.tSlash - ULT_S2.tWind, key: 'slash' }, { len: ULT_S2.dur - ULT_S2.tSlash, key: 'hold' },
+        { len: 0.24, key: 'wind' }, { len: 0.24, key: 'hold' },
+        { len: ULT_FINALE_CFG.tDrop, key: 'wind' },
+        { len: ULT_FINALE_CFG.tSlash - ULT_FINALE_CFG.tDrop, key: 'slash' },
+        { len: ULT_FINALE_CFG.tHold - ULT_FINALE_CFG.tSlash, key: 'hold' },
+        { len: ULT_FINALE_CFG.dur - ULT_FINALE_CFG.tHold, key: 'rec' },
+      ],
+      trails: [
+        { start: ULT_B1_END, tWind: ULT_S1.tWind, tSlash: ULT_S1.tSlash, trailSpan: ULT_S1.trailSpan, power: ULT_S1.power, isSpin: false,
+          evalLocal: (ts) => evalPlaneSkill(ULT_S1, ts, { entryWeapon: ultPoisePose, entryYaw: -0.58, baseZ: -0.22, returnToOrigin: false, returnToIdle: false }) },
+        { start: ULT_B1_END + ULT_S1.dur, tWind: ULT_S2.tWind, tSlash: ULT_S2.tSlash, trailSpan: ULT_S2.trailSpan, power: ULT_S2.power, isSpin: false,
+          evalLocal: (ts) => evalPlaneSkill(ULT_S2, ts, { entryWeapon: ultS1Exit, entryYaw: ULT_S1.bodyEndYaw, baseZ: -0.22 + ULT_S1.stepFwd, returnToOrigin: false, returnToIdle: false }) },
+        { start: ULT_APEX_END, tWind: ULT_FINALE_CFG.tDrop, tSlash: ULT_FINALE_CFG.tSlash, trailSpan: ULT_FINALE_CFG.trailSpan, power: ULT_FINALE_CFG.power, isSpin: true,
+          evalLocal: (ts) => evalUltimate(ULT_APEX_END + ts) },
+      ],
+      eval: (t) => evalUltimate(t)
+    },
+    {
+      id: 'hook', name: '勾月曳拉', dur: HOOK_CFG.dur,
+      segments: [
+        { len: HOOK_CFG.tReach, key: 'wind' },
+        { len: HOOK_CFG.tLock - HOOK_CFG.tReach, key: 'hold' },
+        { len: HOOK_CFG.tPull - HOOK_CFG.tLock, key: 'slash' },
+        { len: HOOK_CFG.tHold - HOOK_CFG.tPull, key: 'hold' },
+        { len: HOOK_CFG.dur - HOOK_CFG.tHold, key: 'rec' },
+      ],
+      trails: [
+        // Subtle leading glide streak on reach-out
+        { start: 0, tWind: 0.04, tSlash: HOOK_CFG.tReach, trailSpan: 0.11, power: 0.55, isSpin: false, subtle: true,
+          evalLocal: (ts) => evalHookPull(ts) },
+        // Powerful inward hook-reap violet crescent arc
+        { start: 0, tWind: HOOK_CFG.tLock, tSlash: HOOK_CFG.tPull, trailSpan: 0.23, power: 1.28, isSpin: false,
+          evalLocal: (ts) => evalHookPull(ts) },
+      ],
+      eval: (t) => evalHookPull(t)
+    },
+    {
+      id: 'backstep', name: '步月退割', dur: BACKSTEP_CFG.dur,
+      segments: [
+        { len: BACKSTEP_CFG.tWind, key: 'wind' },
+        { len: BACKSTEP_CFG.tSlash - BACKSTEP_CFG.tWind, key: 'slash' },
+        { len: BACKSTEP_CFG.tHold - BACKSTEP_CFG.tSlash, key: 'hold' },
+        { len: BACKSTEP_CFG.dur - BACKSTEP_CFG.tHold, key: 'rec' },
+      ],
+      trails: [{
+        start: 0, tWind: BACKSTEP_CFG.tWind, tSlash: BACKSTEP_CFG.tSlash,
+        trailSpan: BACKSTEP_CFG.trailSpan, power: BACKSTEP_CFG.power, isSpin: false,
+        evalLocal: (ts) => evalPlaneSkill(BACKSTEP_CFG, ts)
+      }],
+      eval: (t) => evalPlaneSkill(BACKSTEP_CFG, t)
+    },
+    {
+      id: 'art', name: '战技·滑步挑月', dur: ART_DUR,
+      segments: [
+        { len: ART_DASH.tWind, key: 'wind' },
+        { len: ART_DASH.tSlash - ART_DASH.tWind, key: 'slash' },
+        { len: ART_DASH.dur - ART_DASH.tSlash, key: 'hold' },
+        { len: ART_RISE.tWind, key: 'wind' },
+        { len: ART_RISE.tSlash - ART_RISE.tWind, key: 'slash' },
+        { len: ART_RISE.tHold - ART_RISE.tSlash, key: 'hold' },
+        { len: ART_RISE.dur - ART_RISE.tHold, key: 'rec' },
+      ],
+      trails: [
+        { start: 0, tWind: ART_DASH.tWind, tSlash: ART_DASH.tSlash, trailSpan: ART_DASH.trailSpan, power: ART_DASH.power, isSpin: false,
+          evalLocal: (ts) => evalPlaneSkill(ART_DASH, ts, { baseZ: 0, returnToOrigin: false, returnToIdle: false }) },
+        { start: ART_DASH.dur, tWind: ART_RISE.tWind, tSlash: ART_RISE.tSlash, trailSpan: ART_RISE.trailSpan, power: ART_RISE.power, isSpin: false,
+          evalLocal: (ts) => evalPlaneSkill(ART_RISE, ts, { entryWeapon: artDashExit, entryYaw: ART_DASH.bodyEndYaw, baseZ: ART_DASH.stepFwd, returnToOrigin: true, returnToIdle: true }) },
+      ],
+      eval: (t) => evalWeaponArt(t)
+    }
+  ];
+
+  function buildScenePose(move, t) {
+    const p = move.eval(t);
+    const [rx, ry, rz] = p.rootPos;
+    const sy = p.squash, sxz = 1 / Math.sqrt(sy);
+
+    let bodyM = m4Trans(rx, ry, rz);
+    bodyM = m4Mul(bodyM, m4RotY(p.bodyYaw));
+    bodyM = m4Mul(bodyM, m4RotX(p.bodyPitch));
+    bodyM = m4Mul(bodyM, m4RotZ(p.bodyRoll));
+    const bodyRenderM = m4Mul(bodyM, m4Scale(sxz, sy, sxz));
+
+    const neckTop = xformPt(bodyRenderM, [0, 1.04, 0]);
+    const headPos = [neckTop[0], neckTop[1] + 0.28, neckTop[2]];
+    const yawWrapped = normAngle(p.bodyYaw);
+    const headYaw = Math.abs(p.bodyYaw) > 1.8 ? p.bodyYaw : yawWrapped * 0.26;
+    const headPitch = p.bodyPitch * 0.45 + (p.slashActive ? 0.04 : 0);
+    let headM = m4Trans(headPos[0], headPos[1], headPos[2]);
+    headM = m4Mul(headM, m4RotY(headYaw));
+    headM = m4Mul(headM, m4RotX(headPitch));
+
+    const weaponM = m4Mul(quatToM4(p.weaponQuat, p.handPos), m4Trans(0, GRIP_SHIFT_Y, 0));
+    return { p, bodyRenderM, headM, weaponM };
+  }
+
+  // ===== UI State & Controls =====
+  const state = {
+    moveIdx: 3,
+    playing: true,
+    speed: 1.0,
+    showTrail: true,
+    animT: 0,
+    cam: 'iso',
+    yaw: 0.66, pitch: 0.50, dist: 6.25,
+    tYaw: 0.66, tPitch: 0.50, tDist: 6.25,
+    isLight: document.documentElement.classList.contains('light'),
+  };
+
+  const phaseColors = {
+    wind: 'bg-violet-300/85',
+    slash: 'bg-violet-500',
+    hold: 'bg-fuchsia-400/90',
+    rec: 'bg-slate-400/45'
+  };
+
+  function styleBtn(el, active) {
+    if (active) {
+      el.classList.add('bg-[var(--primary)]', 'text-[var(--primary-foreground)]', 'border-[var(--primary)]');
+      el.classList.remove('bg-[var(--card)]/90', 'text-[var(--foreground)]');
+    } else {
+      el.classList.remove('bg-[var(--primary)]', 'text-[var(--primary-foreground)]', 'border-[var(--primary)]');
+      el.classList.add('bg-[var(--card)]/90', 'text-[var(--foreground)]');
+    }
+  }
+
+  const moveListEl = document.getElementById('moveList');
+  const moveBtns = MOVES.map((m, idx) => {
+    const b = document.createElement('button');
+    b.textContent = m.name;
+    b.className = 'px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--card)]/90 transition-colors';
+    b.onclick = () => {
+      state.moveIdx = idx;
+      state.animT = 0;
+      state.playing = true;
+      buildPhaseBar();
+      syncUI();
+    };
+    moveListEl.appendChild(b);
+    return b;
+  });
+
+  function buildPhaseBar() {
+    const bar = document.getElementById('phaseBar');
+    bar.innerHTML = '';
+    const m = MOVES[state.moveIdx];
+    for (const seg of m.segments) {
+      const d = document.createElement('div');
+      d.className = phaseColors[seg.key] || 'bg-slate-400/40';
+      d.style.width = `${(seg.len / m.dur) * 100}%`;
+      bar.appendChild(d);
+    }
+  }
+
+  function syncUI() {
+    document.getElementById('btnPlay').textContent = state.playing ? '暂停' : '播放';
+    styleBtn(document.getElementById('btnSpd10'), state.speed === 1.0);
+    styleBtn(document.getElementById('btnSpd04'), state.speed === 0.4);
+    styleBtn(document.getElementById('btnSpd015'), state.speed === 0.15);
+    styleBtn(document.getElementById('btnTrail'), state.showTrail);
+    styleBtn(document.getElementById('camIso'), state.cam === 'iso');
+    styleBtn(document.getElementById('camSide'), state.cam === 'side');
+    styleBtn(document.getElementById('camFront'), state.cam === 'front');
+    moveBtns.forEach((b, i) => styleBtn(b, i === state.moveIdx));
+  }
+
+  document.getElementById('btnPlay').onclick = () => { state.playing = !state.playing; syncUI(); };
+  document.getElementById('btnSpd10').onclick = () => { state.speed = 1.0; syncUI(); };
+  document.getElementById('btnSpd04').onclick = () => { state.speed = 0.4; syncUI(); };
+  document.getElementById('btnSpd015').onclick = () => { state.speed = 0.15; syncUI(); };
+  document.getElementById('btnTrail').onclick = () => { state.showTrail = !state.showTrail; syncUI(); };
+
+  document.getElementById('camIso').onclick = () => {
+    state.cam = 'iso'; state.tYaw = 0.66; state.tPitch = 0.50; state.tDist = 6.25; syncUI();
+  };
+  document.getElementById('camSide').onclick = () => {
+    state.cam = 'side'; state.tYaw = 1.54; state.tPitch = 0.16; state.tDist = 5.85; syncUI();
+  };
+  document.getElementById('camFront').onclick = () => {
+    state.cam = 'front'; state.tYaw = 0.14; state.tPitch = 0.22; state.tDist = 5.65; syncUI();
+  };
+
+  const scrubber = document.getElementById('scrubber');
+  scrubber.addEventListener('input', () => {
+    state.playing = false;
+    state.animT = (Number(scrubber.value) / 1000) * MOVES[state.moveIdx].dur;
+    syncUI();
+  });
+
+  let dragging = false, lx = 0, ly = 0;
+  canvas.addEventListener('pointerdown', (e) => { dragging = true; lx = e.clientX; ly = e.clientY; canvas.setPointerCapture(e.pointerId); });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    state.tYaw -= (e.clientX - lx) * 0.01;
+    state.tPitch = Math.max(0.04, Math.min(1.42, state.tPitch + (e.clientY - ly) * 0.008));
+    lx = e.clientX; ly = e.clientY;
+  });
+  canvas.addEventListener('pointerup', () => { dragging = false; });
+  canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    state.tDist = Math.max(2.6, Math.min(11.0, state.tDist + e.deltaY * 0.003));
+  }, { passive: false });
+  window.addEventListener('themechange', () => { state.isLight = document.documentElement.classList.contains('light'); });
+
+  buildPhaseBar();
+  syncUI();
+
+  // ===== Render Helpers =====
+  function resetAttribs() {
+    for (let i = 0; i < 6; i++) gl.disableVertexAttribArray(i);
+  }
+  function bind(prog, name, buf, size) {
+    const loc = gl.getAttribLocation(prog, name);
+    if (loc < 0) return;
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0);
+  }
+
+  function drawMesh(mesh, model, vp, light, cam, outlineWidth = 0.018, castShadow = true) {
+    const nMat = m3NormalFromM4(model);
+
+    if (castShadow) {
+      resetAttribs();
+      gl.useProgram(shadProg);
+      gl.disable(gl.CULL_FACE);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.depthMask(false);
+      bind(shadProg, 'aPos', mesh.posBuf, 3);
+      gl.uniformMatrix4fv(gl.getUniformLocation(shadProg, 'uModel'), false, model);
+      gl.uniformMatrix4fv(gl.getUniformLocation(shadProg, 'uViewProj'), false, vp);
+      gl.uniform3fv(gl.getUniformLocation(shadProg, 'uLight'), light);
+      gl.uniform4fv(gl.getUniformLocation(shadProg, 'uShadCol'), state.isLight ? [0.12,0.13,0.20,0.16] : [0.02,0.02,0.06,0.36]);
+      gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+    }
+
+    if (outlineWidth > 0.0005) {
+      resetAttribs();
+      gl.useProgram(outProg);
+      gl.enable(gl.CULL_FACE);
+      gl.cullFace(gl.FRONT);
+      bind(outProg, 'aPos', mesh.posBuf, 3);
+      bind(outProg, 'aOutNorm', mesh.outNormBuf, 3);
+      gl.uniformMatrix4fv(gl.getUniformLocation(outProg, 'uModel'), false, model);
+      gl.uniformMatrix3fv(gl.getUniformLocation(outProg, 'uNormMat'), false, nMat);
+      gl.uniformMatrix4fv(gl.getUniformLocation(outProg, 'uViewProj'), false, vp);
+      gl.uniform1f(gl.getUniformLocation(outProg, 'uOutline'), outlineWidth);
+      gl.uniform3fv(gl.getUniformLocation(outProg, 'uOutCol'), state.isLight ? [0.10,0.10,0.16] : [0.05,0.05,0.10]);
+      gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+    }
+
+    resetAttribs();
+    gl.useProgram(celProg);
+    gl.enable(gl.CULL_FACE);
+    gl.cullFace(gl.BACK);
+    bind(celProg, 'aPos', mesh.posBuf, 3);
+    bind(celProg, 'aNorm', mesh.normBuf, 3);
+    bind(celProg, 'aCol', mesh.colBuf, 3);
+    bind(celProg, 'aMat', mesh.matBuf, 2);
+    gl.uniformMatrix4fv(gl.getUniformLocation(celProg, 'uModel'), false, model);
+    gl.uniformMatrix3fv(gl.getUniformLocation(celProg, 'uNormMat'), false, nMat);
+    gl.uniformMatrix4fv(gl.getUniformLocation(celProg, 'uViewProj'), false, vp);
+    gl.uniform3fv(gl.getUniformLocation(celProg, 'uLight'), light);
+    gl.uniform3fv(gl.getUniformLocation(celProg, 'uCam'), cam);
+    gl.uniform3fv(gl.getUniformLocation(celProg, 'uShadowTint'), state.isLight ? [0.64,0.66,0.78] : [0.46,0.48,0.65]);
+    gl.uniform3fv(gl.getUniformLocation(celProg, 'uRim'), [0.78, 0.58, 1.0]);
+    gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+  }
+
+  function drawGroundGuide(vp) {
+    const pos = [], col = [];
+    const cMain = state.isLight ? [0.36, 0.34, 0.48, 0.30] : [0.66, 0.56, 0.88, 0.26];
+    const cSub  = state.isLight ? [0.36, 0.34, 0.48, 0.14] : [0.66, 0.56, 0.88, 0.12];
+    const pushLine = (a, b, c) => { pos.push(...a, ...b); col.push(...c, ...c); };
+
+    const segs = 56;
+    for (const [rad, cc] of [[2.25, cMain], [1.35, cSub], [0.55, cSub]]) {
+      for (let i = 0; i < segs; i++) {
+        const a0 = (i / segs) * Math.PI * 2, a1 = ((i + 1) / segs) * Math.PI * 2;
+        pushLine([Math.sin(a0)*rad, 0.004, Math.cos(a0)*rad], [Math.sin(a1)*rad, 0.004, Math.cos(a1)*rad], cc);
+      }
+    }
+    pushLine([0, 0.004, -1.10], [0, 0.004, 3.60], cSub);
+    pushLine([-0.16, 0.004, 3.38], [0, 0.004, 3.60], cMain);
+    pushLine([ 0.16, 0.004, 3.38], [0, 0.004, 3.60], cMain);
+
+    resetAttribs();
+    gl.useProgram(fxProg);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(false);
+    gl.bindBuffer(gl.ARRAY_BUFFER, dynPosBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(pos), gl.DYNAMIC_DRAW);
+    bind(fxProg, 'aPos', dynPosBuf, 3);
+    gl.bindBuffer(gl.ARRAY_BUFFER, dynColBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(col), gl.DYNAMIC_DRAW);
+    bind(fxProg, 'aCol', dynColBuf, 4);
+    gl.uniformMatrix4fv(gl.getUniformLocation(fxProg, 'uViewProj'), false, vp);
+    gl.drawArrays(gl.LINES, 0, pos.length / 3);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+  }
+
+  function drawSolidTris(pos, col, vp) {
+    if (pos.length === 0) return;
+    resetAttribs();
+    gl.useProgram(fxProg);
+    gl.disable(gl.CULL_FACE);
+    gl.disable(gl.BLEND);
+    gl.depthMask(true);
+    gl.bindBuffer(gl.ARRAY_BUFFER, dynPosBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(pos), gl.DYNAMIC_DRAW);
+    bind(fxProg, 'aPos', dynPosBuf, 3);
+    gl.bindBuffer(gl.ARRAY_BUFFER, dynColBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(col), gl.DYNAMIC_DRAW);
+    bind(fxProg, 'aCol', dynColBuf, 4);
+    gl.uniformMatrix4fv(gl.getUniformLocation(fxProg, 'uViewProj'), false, vp);
+    gl.drawArrays(gl.TRIANGLES, 0, pos.length / 3);
+  }
+
+  // ===== Hard-Edged 3渲2 VFX Primitives (Noble Violet Palette) =====
+  // 1) Ground Resonance Ring (supports both outward burst & inward charge-collapse!)
+  function drawResonanceRing(ringFx, vp) {
+    const p = clamp01(ringFx.progress);
+    const shrink = ringFx.inward ? Math.sin(p * Math.PI) : Math.pow(1.0 - p, 1.30);
+    if (shrink < 0.04) return;
+
+    const rOut = lerp(ringFx.thin ? 0.16 : 0.45, ringFx.maxR, ringFx.inward ? p : easeOutCubic(p));
+    const width = (ringFx.thin ? 0.06 : (ringFx.grand ? 0.28 : 0.20)) * shrink;
+    const rIn = Math.max(0.02, rOut - width);
+    const [cx, cy, cz] = ringFx.center;
+
+    const pos = [], col = [];
+    const segs = 52;
+    const cOuter = [0.98, 0.95, 1.00, 1.0];
+    const cMain  = [0.70, 0.30, 1.00, 1.0];
+    const cDark  = [0.12, 0.04, 0.26, 1.0];
+
+    const addBand = (ri, ro, yOff, c) => {
+      if (ro - ri < 0.004) return;
+      for (let i = 0; i < segs; i++) {
+        const a0 = (i / segs) * Math.PI * 2, a1 = ((i + 1) / segs) * Math.PI * 2;
+        const p0 = [cx + Math.sin(a0)*ri, cy + yOff, cz + Math.cos(a0)*ri];
+        const p1 = [cx + Math.sin(a0)*ro, cy + yOff, cz + Math.cos(a0)*ro];
+        const p2 = [cx + Math.sin(a1)*ro, cy + yOff, cz + Math.cos(a1)*ro];
+        const p3 = [cx + Math.sin(a1)*ri, cy + yOff, cz + Math.cos(a1)*ri];
+        pos.push(...p0, ...p1, ...p2, ...p0, ...p2, ...p3);
+        col.push(...c, ...c, ...c, ...c, ...c, ...c);
+      }
+    };
+
+    addBand(rIn, rOut, 0.000, cMain);
+    addBand(rOut - width * 0.38, rOut + 0.008, 0.006, cOuter);
+    if (!ringFx.thin) {
+      addBand(rIn + width * 0.14, rIn + width * 0.44, 0.011, cDark);
+      const r2 = rOut + 0.30 * easeOutCubic(p);
+      addBand(r2 - 0.032 * shrink, r2, 0.009, cOuter);
+      if (ringFx.grand) {
+        const r3 = Math.max(0.15, rIn - 0.26 * easeOutCubic(p));
+        addBand(r3 - 0.045 * shrink, r3, 0.007, [0.88, 0.70, 1.00, 1.0]);
+      }
+    }
+    drawSolidTris(pos, col, vp);
+  }
+
+  // 2) Crisp 4-Point Anime Cel Star Glint (for Hook Lock & Ultimate Apex Climax!)
+  function drawStarGlint(glint, cam, vp) {
+    if (!glint || glint.size < 0.03) return;
+    const c = glint.center;
+    const toCam = V3.norm(V3.sub(cam, c));
+    const right0 = V3.norm(V3.cross([0, 1, 0], toCam));
+    const up0 = V3.norm(V3.cross(toCam, right0));
+    const cr = Math.cos(glint.rot || 0), sr = Math.sin(glint.rot || 0);
+    const R = V3.add(V3.scale(right0, cr), V3.scale(up0, sr));
+    const U = V3.sub(V3.scale(up0, cr), V3.scale(right0, sr));
+
+    const pos = [], col = [];
+    const pushTri = (a, b, d, ca) => { pos.push(...a, ...b, ...d); col.push(...ca, ...ca, ...ca); };
+    const addStar = (lenH, lenV, wid, zOff, ca) => {
+      const ctr = V3.add(c, V3.scale(toCam, zOff));
+      const rays = [
+        [V3.scale(R, lenH), V3.scale(U, wid)],
+        [V3.scale(R, -lenH), V3.scale(U, wid)],
+        [V3.scale(U, lenV), V3.scale(R, wid)],
+        [V3.scale(U, -lenV), V3.scale(R, wid)],
+      ];
+      for (const [tipV, sideV] of rays) {
+        const pTip = V3.add(ctr, tipV);
+        const pL = V3.add(ctr, sideV);
+        const pR = V3.sub(ctr, sideV);
+        pushTri(pTip, pL, pR, ca);
+      }
+    };
+    const s = glint.size;
+    // Outer violet spikes + diagonal accent + blazing lavender-white inner star
+    addStar(s * 1.15, s * 0.72, s * 0.13, 0.00, [0.68, 0.28, 1.00, 1.0]);
+    addStar(s * 0.85, s * 0.52, s * 0.08, 0.02, [0.98, 0.96, 1.00, 1.0]);
+    drawSolidTris(pos, col, vp);
+  }
+
+  // 3) Directional Inward Pull Streams (for 勾月曳拉 — unmistakably visualizes hooking & dragging inward!)
+  function drawPullStreams(ps, cam, vp) {
+    if (!ps) return;
+    const p = clamp01(ps.progress);
+    const shrink = Math.pow(1.0 - p, 1.25);
+    if (shrink < 0.05) return;
+
+    const pos = [], col = [];
+    const pushTri = (a, b, c, ca) => { pos.push(...a, ...b, ...c); col.push(...ca, ...ca, ...ca); };
+    const lanes = [
+      { x0: -0.52, x1: -0.24, yOff: +0.20, phase: 0.00, w: 0.042 },
+      { x0: +0.18, x1: -0.10, yOff: +0.02, phase: 0.08, w: 0.056 },
+      { x0: +0.62, x1: +0.16, yOff: -0.14, phase: 0.14, w: 0.045 },
+      { x0: -0.18, x1: -0.34, yOff: +0.34, phase: 0.05, w: 0.032 },
+    ];
+    for (const ln of lanes) {
+      const lp = clamp01((p - ln.phase) / (1.0 - ln.phase));
+      if (lp <= 0.02) continue;
+      const headZ = lerp(ps.fromZ, ps.toZ, easeOutCubic(lp));
+      const tailZ = lerp(ps.fromZ + 0.35, ps.toZ + 0.55, Math.pow(lp, 1.45));
+      if (tailZ - headZ < 0.08) continue;
+      const headX = lerp(ln.x0, ln.x1, easeOutCubic(lp));
+      const tailX = lerp(ln.x0 * 1.15, ln.x1, Math.pow(lp, 1.45));
+      const y = ps.y + ln.yOff;
+      const pH = [headX, y, headZ];
+      const pT = [tailX, y, tailZ];
+      const mid = V3.lerp(pH, pT, 0.32);
+      const dir = V3.norm(V3.sub(pH, pT));
+      const side = V3.norm(V3.cross(dir, V3.sub(cam, mid)));
+      const wOuter = ln.w * shrink;
+      const wCore = wOuter * 0.45;
+      // Outer violet streak
+      const oL = V3.add(mid, V3.scale(side, wOuter));
+      const oR = V3.sub(mid, V3.scale(side, wOuter));
+      pushTri(pH, oL, pT, [0.68, 0.28, 0.98, 1.0]);
+      pushTri(pH, pT, oR, [0.68, 0.28, 0.98, 1.0]);
+      // Inner pure lavender-white speed core
+      const camBias = V3.scale(V3.norm(V3.sub(cam, mid)), 0.014);
+      const iH = V3.add(pH, camBias), iT = V3.add(V3.lerp(pH, pT, 0.72), camBias);
+      const iL = V3.add(V3.add(mid, camBias), V3.scale(side, wCore));
+      const iR = V3.sub(V3.add(mid, camBias), V3.scale(side, wCore));
+      pushTri(iH, iL, iT, [0.98, 0.95, 1.00, 1.0]);
+      pushTri(iH, iT, iR, [0.98, 0.95, 1.00, 1.0]);
+    }
+    drawSolidTris(pos, col, vp);
+  }
+
+  // 4) Hard-Edged 3D Flying Crescent Sword-Wave Projectile (3渲2 紫月剑气波!)
+  function drawCrescentWave(wave, cam, vp) {
+    const p = clamp01(wave.age / wave.dur);
+    const fade = Math.pow(1.0 - p, 1.35);
+    if (fade < 0.04) return;
+
+    const fwd = V3.norm(wave.dir);
+    let right0 = V3.cross([0, 1, 0], fwd);
+    if (Math.hypot(...right0) < 0.1) right0 = [1, 0, 0];
+    right0 = V3.norm(right0);
+    const up0 = V3.norm(V3.cross(fwd, right0));
+
+    // Roll orientation around travel axis (vertical-diagonal for rising uppercut, horizontal for ultimate!)
+    const cr = Math.cos(wave.roll), sr = Math.sin(wave.roll);
+    const axisArc = V3.add(V3.scale(up0, cr), V3.scale(right0, sr)); // Direction crescent tips span along
+    const axisNorm = V3.norm(V3.cross(fwd, axisArc)); // Flat normal of the crescent plane
+
+    const dist = wave.speed * wave.age * (1.0 - 0.18 * p);
+    const center = V3.add(wave.origin, V3.scale(fwd, dist));
+    const R = wave.radius * (0.78 + 0.48 * easeOutCubic(p));
+    const maxThick = 0.34 * fade;
+    const span = wave.spanRad;
+    const SEGS = 22;
+
+    const pos = [], col = [];
+    const pushStrip = (inScale, outOff, normOff, colFn) => {
+      let nBias = axisNorm;
+      if (V3.dot(nBias, V3.sub(cam, center)) < 0) nBias = V3.scale(nBias, -1);
+      const off = V3.scale(nBias, normOff);
+      for (let i = 0; i < SEGS; i++) {
+        const u0 = i / SEGS, u1 = (i + 1) / SEGS;
+        const a0 = lerp(-span * 0.5, span * 0.5, u0);
+        const a1 = lerp(-span * 0.5, span * 0.5, u1);
+        const e0 = Math.pow(Math.sin(u0 * Math.PI), 0.72);
+        const e1 = Math.pow(Math.sin(u1 * Math.PI), 0.72);
+        const ptArc = (a, rOff) => V3.add(
+          V3.add(center, off),
+          V3.add(V3.scale(fwd, (Math.cos(a) - 1.0) * R + rOff * Math.cos(a)), V3.scale(axisArc, Math.sin(a) * (R + rOff)))
+        );
+        const v0 = ptArc(a0, -maxThick * inScale * e0);
+        const v1 = ptArc(a0, outOff * e0);
+        const v2 = ptArc(a1, outOff * e1);
+        const v3 = ptArc(a1, -maxThick * inScale * e1);
+        const c = colFn((u0 + u1) * 0.5);
+        pos.push(...v0, ...v1, ...v2, ...v0, ...v2, ...v3);
+        col.push(...c, ...c, ...c, ...c, ...c, ...c);
+      }
+    };
+
+    // 3-layer 100%-opaque cel crescent blade wave: Violet Body -> Pure Lavender-White Front Edge -> Dark Obsidian Cut Slit!
+    pushStrip(1.00, 0.03, 0.000, (u) => {
+      const edgeFade = Math.abs(u - 0.5) * 2.0;
+      return edgeFade > 0.62 ? [0.40, 0.12, 0.72, 1.0] : [0.72, 0.32, 1.00, 1.0];
+    });
+    pushStrip(0.38, 0.02, 0.012, () => [0.98, 0.96, 1.00, 1.0]);
+    pushStrip(0.66, -0.10 * fade, 0.022, () => [0.06, 0.02, 0.14, 1.0]);
+
+    // Trailing crystal motes behind the flying sword-wave
+    const pushTri = (a, b, c, ca) => { pos.push(...a, ...b, ...c); col.push(...ca, ...ca, ...ca); };
+    for (let k = 0; k < 4; k++) {
+      const ang = lerp(-span * 0.34, span * 0.34, k / 3);
+      const back = 0.25 + k * 0.12 + p * 0.45;
+      const mc = V3.add(
+        center,
+        V3.add(V3.scale(fwd, (Math.cos(ang) - 1.0) * R - back), V3.scale(axisArc, Math.sin(ang) * R * 0.92))
+      );
+      const len = 0.18 * fade, wid = 0.018 * fade;
+      const perp = V3.norm(V3.cross(fwd, V3.sub(cam, mc)));
+      const pF = V3.add(mc, V3.scale(fwd, len));
+      const pB = V3.sub(mc, V3.scale(fwd, len * 0.8));
+      const pL = V3.add(mc, V3.scale(perp, wid));
+      const pR = V3.sub(mc, V3.scale(perp, wid));
+      const cm = k % 2 === 0 ? [0.98, 0.95, 1.00, 1.0] : [0.72, 0.32, 1.00, 1.0];
+      pushTri(pF, pL, pB, cm);
+      pushTri(pF, pB, pR, cm);
+    }
+
+    drawSolidTris(pos, col, vp);
+  }
+
+  function pushScytheArcStrip(pos, col, samples, sInFn, sOutFn, colFn, camOff, cam) {
+    const localAt = (s) => [
+      GRIP_LOCAL[0] + BLADE_RAY[0] * s,
+      GRIP_LOCAL[1] + BLADE_RAY[1] * s,
+      0
+    ];
+    for (let i = 0; i < samples.length - 1; i++) {
+      const a = samples[i], b = samples[i + 1];
+      const si0 = sInFn(a.u), so0 = sOutFn(a.u);
+      const si1 = sInFn(b.u), so1 = sOutFn(b.u);
+      if (so0 - si0 < 0.003 && so1 - si1 < 0.003) continue;
+      const pAIn  = xformPt(a.wm, localAt(si0));
+      const pAOut = xformPt(a.wm, localAt(so0));
+      const pBIn  = xformPt(b.wm, localAt(si1));
+      const pBOut = xformPt(b.wm, localAt(so1));
+      let nA = xformDir(a.wm, [0, 0, 1]);
+      if (V3.dot(nA, V3.sub(cam, pAOut)) < 0) nA = V3.scale(nA, -1);
+      let nB = xformDir(b.wm, [0, 0, 1]);
+      if (V3.dot(nB, V3.sub(cam, pBOut)) < 0) nB = V3.scale(nB, -1);
+      const offA = V3.scale(nA, camOff), offB = V3.scale(nB, camOff);
+      const v0 = V3.add(pAIn, offA),  v1 = V3.add(pAOut, offA);
+      const v2 = V3.add(pBOut, offB), v3 = V3.add(pBIn, offB);
+      const c = colFn((a.u + b.u) * 0.5);
+      pos.push(...v0, ...v1, ...v2, ...v0, ...v2, ...v3);
+      col.push(...c, ...c, ...c, ...c, ...c, ...c);
+    }
+  }
+
+  function drawTrailVFX(tr, tNow, cam, vp) {
+    const tLocal = tNow - tr.start;
+    const span = tr.trailSpan;
+    if (tLocal <= tr.tWind + 0.003 || tLocal >= tr.tSlash + span) return;
+
+    const tHead = Math.min(tLocal, tr.tSlash);
+    const tTail = Math.max(tr.tWind, tLocal - span);
+    if (tHead - tTail < 0.003) return;
+
+    const decay = clamp01((tLocal - tr.tSlash) / span);
+    const shrink = Math.pow(1.0 - decay, 1.35);
+    if (shrink < 0.03) return;
+
+    const SAMPLES = tr.isSpin ? 72 : 48;
+    const samples = [];
+    const moteSamples = [];
+    for (let i = 0; i <= SAMPLES; i++) {
+      const u = i / SAMPLES;
+      const ts = lerp(tHead, tTail, u);
+      const sp = tr.evalLocal(ts);
+      const wm = m4Mul(quatToM4(sp.weaponQuat, sp.handPos), m4Trans(0, GRIP_SHIFT_Y, 0));
+      samples.push({ u, wm });
+      if (!tr.subtle && i % 5 === 2 && u < 0.84) {
+        moteSamples.push({
+          pOut: xformPt(wm, TIP_LOCAL),
+          bladeDir: xformDir(wm, [1, 0, 0]),
+          shaftDir: xformDir(wm, [0, 1, 0]),
+          u, idx: i
+        });
+      }
+    }
+
+    const pos = [], col = [];
+    const pushTri = (a, b, c, ca) => { pos.push(...a, ...b, ...c); col.push(...ca, ...ca, ...ca); };
+    const isGrand = tr.power >= 1.25;
+    const env = (u) => Math.pow(Math.sin(u * Math.PI), 0.72) * (1.0 - 0.12 * u);
+    const tipR = (u) => TIP_DIST + 0.11 * Math.pow(Math.sin(u * Math.PI), 0.85) * tr.power;
+
+    const cPrimary   = isGrand ? [0.74, 0.34, 1.00, 1.0] : [0.64, 0.28, 0.96, 1.0];
+    const cTail      = [0.34, 0.10, 0.60, 1.0];
+    const cHighlight = [0.98, 0.95, 1.00, 1.0];
+    const cScar      = [0.06, 0.03, 0.13, 1.0];
+    const cThread    = [0.88, 0.72, 1.00, 1.0];
+
+    if (tr.subtle) {
+      // Sleek razor glide glint on Hook-Pull reach-out
+      pushScytheArcStrip(pos, col, samples,
+        (u) => tipR(u) - (0.09 * env(u) * shrink),
+        (u) => tipR(u) + (0.010 * env(u) * shrink),
+        (u) => (u > 0.55) ? cPrimary : cHighlight,
+        0.008, cam
+      );
+      drawSolidTris(pos, col, vp);
+      return;
+    }
+
+    pushScytheArcStrip(pos, col, samples,
+      (u) => tipR(u) - (0.42 * env(u) * shrink * tr.power),
+      (u) => tipR(u) + (0.028 * env(u) * shrink),
+      (u) => (u * 0.65 + decay * 0.80 > 0.72) ? cTail : cPrimary,
+      0.000, cam
+    );
+    pushScytheArcStrip(pos, col, samples,
+      (u) => tipR(u) - (0.16 * env(u) * shrink * tr.power),
+      (u) => tipR(u) + (0.012 * env(u) * shrink),
+      () => cHighlight,
+      0.011, cam
+    );
+    pushScytheArcStrip(pos, col, samples,
+      (u) => tipR(u) - (0.25 * env(u) * shrink * tr.power),
+      (u) => tipR(u) - (0.135 * env(u) * shrink * tr.power),
+      () => cScar,
+      0.022, cam
+    );
+
+    if (tr.isSpin || isGrand) {
+      pushScytheArcStrip(pos, col, samples,
+        (u) => tipR(u) + 0.14 - (0.032 * env(u) * shrink),
+        (u) => tipR(u) + 0.14 + (0.014 * env(u) * shrink),
+        (u) => (u + decay > 0.68) ? cPrimary : cThread,
+        0.030, cam
+      );
+    }
+
+    if (decay < 0.85) {
+      for (const sp of moteSamples) {
+        const life = clamp01(1.0 - decay * 1.12 - sp.u * 0.52);
+        if (life <= 0.08) continue;
+        const hash = Math.sin(sp.idx * 17.13 + tr.power * 63.7) * 43758.5453;
+        const frac = hash - Math.floor(hash);
+        const fly = (0.09 + sp.u * 0.44 + decay * 0.36) * (0.72 + frac * 0.55);
+        const sideN = V3.norm(V3.cross(sp.bladeDir, sp.shaftDir));
+        const dir = V3.norm(V3.add(V3.scale(sp.shaftDir, 0.55 + frac * 0.25), V3.scale(sp.bladeDir, -0.70)));
+        const center = V3.add(sp.pOut, V3.add(V3.scale(dir, fly), V3.scale(sideN, (frac - 0.5) * 0.10)));
+        const sz = Math.pow(life, 1.30);
+        const len = (0.14 + 0.10 * frac) * sz * tr.power;
+        const wid = 0.015 * sz;
+        if (len < 0.008) continue;
+        const perpS = V3.norm(V3.cross(dir, V3.sub(cam, center)));
+        const pF = V3.add(center, V3.scale(dir, len));
+        const pB = V3.add(center, V3.scale(dir, -len * 0.65));
+        const pL = V3.add(center, V3.scale(perpS, wid));
+        const pR = V3.add(center, V3.scale(perpS, -wid));
+        const cMote = frac > 0.42 ? cHighlight : cPrimary;
+        pushTri(pF, pL, pB, cMote);
+        pushTri(pF, pB, pR, cMote);
+      }
+    }
+
+    drawSolidTris(pos, col, vp);
+  }
+
+  // ===== Main Loop =====
+  let lastMs = performance.now();
+  const phaseBadge = document.getElementById('phaseBadge');
+  const timeBadge = document.getElementById('timeBadge');
+
+  function render(ms) {
+    const dt = Math.min(0.05, (ms - lastMs) * 0.001);
+    lastMs = ms;
+
+    const move = MOVES[state.moveIdx];
+    if (state.playing) {
+      state.animT = (state.animT + dt * state.speed) % move.dur;
+      scrubber.value = Math.round((state.animT / move.dur) * 1000);
+    }
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.floor(canvas.clientWidth * dpr), h = Math.floor(canvas.clientHeight * dpr);
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    gl.viewport(0, 0, w, h);
+
+    state.yaw += (state.tYaw - state.yaw) * 0.14;
+    state.pitch += (state.tPitch - state.pitch) * 0.14;
+    state.dist += (state.tDist - state.dist) * 0.14;
+
+    if (state.isLight) gl.clearColor(0.93, 0.92, 0.89, 1.0);
+    else               gl.clearColor(0.09, 0.10, 0.14, 1.0);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST);
+
+    const pose = buildScenePose(move, state.animT);
+    phaseBadge.textContent = pose.p.phase;
+    timeBadge.textContent = `${state.animT.toFixed(2)}s / ${move.dur.toFixed(2)}s`;
+
+    // Subtle dramatic impact camera micro-shake on climax bursts
+    const sk = pose.p.camShake || 0;
+    const sx = sk ? Math.sin(ms * 0.09) * sk : 0;
+    const sy = sk ? Math.cos(ms * 0.13) * sk * 0.7 : 0;
+
+    const target = [sx, 0.94 + pose.p.rootPos[1] * 0.40 + sy, pose.p.rootPos[2] * 0.65 + 0.35];
+    const cam = [
+      target[0] + state.dist * Math.cos(state.pitch) * Math.sin(state.yaw),
+      target[1] + state.dist * Math.sin(state.pitch),
+      target[2] + state.dist * Math.cos(state.pitch) * Math.cos(state.yaw),
+    ];
+    const vp = m4Mul(m4Persp(0.68, w / Math.max(h, 1), 0.1, 50), m4LookAt(cam, target, [0, 1, 0]));
+    const light = V3.norm([0.55, 1.25, 0.60]);
+
+    drawGroundGuide(vp);
+
+    // Draw character
+    drawMesh(bodyMesh, pose.bodyRenderM, vp, light, cam, 0.020, true);
+    drawMesh(headMesh, pose.headM, vp, light, cam, 0.020, true);
+    for (const side of [-1, 1]) {
+      let em = m4Mul(pose.headM, m4RotY(side * 0.30));
+      em = m4Mul(em, m4RotX(0.04));
+      em = m4Mul(em, m4Trans(0, 0, HEAD_R * 0.96));
+      drawMesh(eyeMesh, em, vp, light, cam, 0.0, false);
+    }
+
+    // Draw War-Scythe
+    drawMesh(scytheMesh, pose.weaponM, vp, light, cam, 0.011, true);
+
+    // Draw Noble Violet VFX (Rings + Pull Streams + Crescent Trails + Flying Sword-Waves + Star Glints)
+    if (state.showTrail) {
+      if (pose.p.rings) for (const r of pose.p.rings) drawResonanceRing(r, vp);
+      if (pose.p.pullStreams) drawPullStreams(pose.p.pullStreams, cam, vp);
+      if (move.trails) for (const tr of move.trails) drawTrailVFX(tr, state.animT, cam, vp);
+      if (pose.p.waves) for (const wv of pose.p.waves) drawCrescentWave(wv, cam, vp);
+      if (pose.p.glints) for (const g of pose.p.glints) drawStarGlint(g, cam, vp);
+    }
+
+    requestAnimationFrame(render);
+  }
+  requestAnimationFrame(render);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,26 @@
+{
+  "protocolVersion": "0.2-draft",
+  "id": "vfx_charge_glint",
+  "displayName": "蓄压星芒闪耀",
+  "tags": ["charge", "glint", "gold", "prep"],
+  "description": "鞘口导轨蓄势或枪机上膛瞬间的十字星芒与中心白晶核。",
+  "palette": {
+    "shadowHex": "#473829",
+    "rimHex": "#F59E0B",
+    "coreHex": "#FFE38A",
+    "edgeHex": "#FFFFFF"
+  },
+  "layers": [
+    {
+      "id": "star_glint",
+      "kind": "cel_glint",
+      "delayNorm": 0.0,
+      "durationNorm": 1.0,
+      "params": {
+        "power": 1.2,
+        "scale": 1.0,
+        "fadeCurve": "bell"
+      }
+    }
+  ]
+}

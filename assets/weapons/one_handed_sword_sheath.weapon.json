@@ -1,0 +1,68 @@
+{
+  "protocolVersion": "0.2-draft",
+  "id": "one_handed_sword_sheath",
+  "displayName": "单手剑（有鞘）",
+  "tags": ["blade", "one_handed", "sheathable", "balanced", "duelist"],
+  "physics": {
+    "mass": 1.15,
+    "inertia": 0.98,
+    "requiredStrength": 9,
+    "basePenetration": 1.02,
+    "baseGuardArcHalfRad": 1.04,
+    "defaultSweetSpot": {
+      "idealMin": 0.65,
+      "idealMax": 2.15,
+      "sweetBonus": 1.12,
+      "innerEfficiency": 0.88
+    }
+  },
+  "sockets": [
+    {
+      "name": "blade_base",
+      "parent": "weapon_main",
+      "localOffset": [0.0, 0.0, 0.08],
+      "description": "十字护手前刃根（对应 one_handed_sword.glb Blade 起点）"
+    },
+    {
+      "name": "blade_tip",
+      "parent": "weapon_main",
+      "localOffset": [0.0, 0.0, 0.97],
+      "description": "剑尖端点（对应 one_handed_sword.glb Blade 顶点 0.97m）"
+    },
+    {
+      "name": "sheath",
+      "parent": "body",
+      "localOffset": [-0.36, 0.56, 0.06],
+      "description": "左手/腰际黑铁金饰剑鞘（独立驱动 Sheath 节点）"
+    },
+    {
+      "name": "sheath_tip",
+      "parent": "sheath",
+      "localOffset": [0.0, 0.0, 1.02],
+      "description": "剑鞘尾端（用于鞘击火花与导轨特效）"
+    }
+  ],
+  "initialBlackboard": {
+    "sheathed": false,
+    "sheathFlow": 0
+  },
+  "vfxBindings": {
+    "slash_primary": "vfx_slash_silver",
+    "slash_offhand": "vfx_slash_gold",
+    "slash_heavy": "vfx_slash_sovereign",
+    "thrust_pierce": "vfx_thrust_platinum",
+    "impact_heavy": "vfx_shock_gold",
+    "impact_hit": "vfx_hit_spark_amber",
+    "charge_glint": "vfx_charge_glint",
+    "hitstop_light": "vfx_hitstop_light",
+    "hitstop_heavy": "vfx_hitstop_heavy"
+  },
+  "actionIds": [
+    "ohs_sheath_deflect_bash",
+    "ohs_crescent_draw",
+    "ohs_low_sweep_rebound",
+    "ohs_vault_plunge",
+    "ohs_twilight_cross",
+    "ohs_sovereign_pierce"
+  ]
+}

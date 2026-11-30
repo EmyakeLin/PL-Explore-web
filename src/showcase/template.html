@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>光点计划：八角笼 · 角色与武器 3渲2 集成总览</title>
+  <style>
+    :root {
+      --bg: #0d1118;
+      --panel: #141a24;
+      --panel-2: #1b2332;
+      --border: #2a3447;
+      --text: #e8eef7;
+      --muted: #8b9bb4;
+      --accent: #67e8f9;
+      --gold: #fde047;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font: 13px/1.45 "Segoe UI", system-ui, -apple-system, sans-serif;
+      overflow: hidden;
+      user-select: none;
+    }
+    .app {
+      display: grid;
+      grid-template-rows: 46px 1fr 124px;
+      height: 100vh;
+    }
+    .topbar {
+      display: flex; align-items: center; gap: 7px; padding: 0 12px;
+      background: var(--panel); border-bottom: 1px solid var(--border); overflow-x: auto;
+    }
+    .brand { font-weight: 700; color: var(--accent); white-space: nowrap; letter-spacing: 0.2px; }
+    .sep { width: 1px; height: 20px; background: var(--border); margin: 0 2px; flex-shrink: 0; }
+    select, button, label.btn {
+      background: var(--panel-2); color: var(--text);
+      border: 1px solid var(--border); border-radius: 5px;
+      padding: 4px 9px; font-size: 12px; cursor: pointer; white-space: nowrap;
+      transition: border-color 0.12s, background 0.12s, color 0.12s;
+    }
+    button:hover, label.btn:hover, select:hover { border-color: var(--accent); }
+    button.active { background: #143242; border-color: var(--accent); color: var(--accent); }
+    label.chk {
+      display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted);
+      cursor: pointer; white-space: nowrap;
+    }
+    label.chk input { accent-color: var(--accent); cursor: pointer; }
+    input[type="file"] { display: none; }
+    .spacer { flex: 1; }
+    .hint { color: var(--muted); font-size: 11px; white-space: nowrap; }
+
+    .workspace {
+      display: flex;
+      min-height: 0;
+      position: relative;
+      overflow: hidden;
+    }
+    .side-panel {
+      width: 348px;
+      flex-shrink: 0;
+      background: var(--panel);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      transition: width 0.16s ease, opacity 0.16s ease;
+    }
+    .side-panel.collapsed {
+      width: 0;
+      border-right: none;
+      overflow: hidden;
+      opacity: 0;
+    }
+    .tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      border-bottom: 1px solid var(--border);
+      background: #10151e;
+    }
+    .tabs button {
+      border: none; border-radius: 0; padding: 9px 10px; font-weight: 600;
+      background: transparent; color: var(--muted);
+      border-bottom: 2px solid transparent;
+    }
+    .tabs button.active {
+      color: var(--accent);
+      background: var(--panel);
+      border-bottom-color: var(--accent);
+    }
+    .panel-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      user-select: text;
+    }
+    .panel-scroll.hidden { display: none; }
+
+    .card {
+      background: #18202d;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 9px 10px;
+    }
+    .card-head {
+      display: flex; align-items: flex-start; justify-content: space-between; gap: 8px;
+      margin-bottom: 6px;
+    }
+    .card-title { font-size: 14px; font-weight: 700; color: #f8fafc; }
+    .card-sub { font-size: 11px; color: var(--muted); margin-top: 1px; }
+    .tag {
+      font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 99px;
+      border: 1px solid var(--border); white-space: nowrap;
+    }
+    .section-title {
+      font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.4px;
+      color: var(--accent); margin-bottom: 6px;
+    }
+    .desc { font-size: 12px; color: #cbd5e1; line-height: 1.5; }
+    .kv-grid {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 5px 8px; font-size: 11px;
+    }
+    .kv-grid div {
+      background: #111722; border: 1px solid #222c3d; border-radius: 5px; padding: 4px 7px;
+      display: flex; flex-direction: column; gap: 1px;
+    }
+    .kv-grid span { color: var(--muted); font-size: 10px; }
+    .kv-grid b { color: #f1f5f9; font-weight: 600; }
+
+    .tint-row { display: flex; align-items: center; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+    .swatch {
+      width: 22px; height: 22px; padding: 0; border-radius: 5px;
+      border: 2px solid #2b364a;
+    }
+    .swatch.active { border-color: #ffffff; box-shadow: 0 0 0 2px var(--accent); }
+    .color-pick {
+      display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--muted);
+      background: #111722; border: 1px solid var(--border); border-radius: 5px; padding: 2px 6px; cursor: pointer;
+    }
+    .color-pick input { width: 18px; height: 18px; border: none; background: none; padding: 0; cursor: pointer; }
+
+    .stat-bars { display: flex; flex-direction: column; gap: 5px; }
+    .bar-row { display: grid; grid-template-columns: 82px 1fr 24px; align-items: center; gap: 7px; font-size: 11px; }
+    .bar-lbl { color: #cbd5e1; }
+    .bar-track { height: 7px; background: #0d121a; border-radius: 99px; overflow: hidden; border: 1px solid #222c3d; }
+    .bar-fill { height: 100%; border-radius: 99px; }
+    .bar-val { text-align: right; font-family: ui-monospace, Consolas, monospace; color: #f8fafc; font-weight: 600; }
+
+    .chip-list { display: flex; flex-wrap: wrap; gap: 5px; }
+    .chip, .chip-btn {
+      font-size: 11px; padding: 2px 7px; border-radius: 4px;
+      background: #101621; border: 1px solid #283448; color: #cbd5e1;
+    }
+    .chip.trump { border-color: #f59e0b; color: #fde68a; }
+    .chip-btn { cursor: pointer; color: var(--accent); border-color: #255066; }
+    .chip-btn:hover { background: #143242; border-color: var(--accent); }
+
+    .move-mini-list { display: flex; flex-direction: column; gap: 4px; }
+    .move-mini {
+      display: flex; justify-content: space-between; align-items: center; gap: 6px;
+      font-size: 11px; background: #111722; border: 1px solid #222c3d; border-radius: 5px; padding: 4px 7px;
+    }
+    .move-mini small { color: var(--muted); }
+
+    .stage-wrap {
+      position: relative;
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 42%, #1d2636 0%, #0e1118 82%);
+    }
+    .hud-top-left {
+      position: absolute; left: 12px; top: 10px; z-index: 3;
+      display: flex; gap: 6px; flex-wrap: wrap; pointer-events: none;
+    }
+    .hud-top-right {
+      position: absolute; right: 12px; top: 10px; z-index: 3;
+      display: flex; gap: 5px; flex-wrap: wrap; max-width: 58%; justify-content: flex-end;
+    }
+    .hud-bottom {
+      position: absolute; left: 12px; right: 12px; bottom: 10px; z-index: 3;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      pointer-events: none;
+    }
+    .hud-bottom-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .cam-bar { display: flex; gap: 5px; pointer-events: auto; flex-shrink: 0; }
+    .pill {
+      background: rgba(15, 18, 25, 0.88); border: 1px solid var(--border);
+      border-radius: 5px; padding: 3px 9px;
+      font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: var(--text);
+      white-space: nowrap;
+    }
+    .pill.ok { border-color: #34d399; color: #6ee7b7; }
+    .pill.warn { border-color: var(--gold); color: var(--gold); }
+    .pill.phase {
+      font-family: "Segoe UI", system-ui, sans-serif;
+      font-weight: 600; font-size: 12px; border-color: #3b4b63;
+    }
+    #subtitleBadge { overflow: hidden; text-overflow: ellipsis; max-width: 48vw; }
+    .drop-hint {
+      position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+      background: rgba(14, 17, 22, 0.88); border: 2px dashed var(--accent);
+      font-size: 15px; color: var(--accent); z-index: 20;
+    }
+    .drop-hint.show { display: flex; }
+
+    .footer {
+      background: var(--panel); border-top: 1px solid var(--border);
+      padding: 8px 12px; display: flex; flex-direction: column; gap: 7px;
+    }
+    .controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .time-readout {
+      font-family: ui-monospace, Consolas, monospace; font-size: 12px;
+      color: var(--accent); min-width: 102px;
+    }
+    .speed-group {
+      display: flex; align-items: center; gap: 5px;
+      padding: 2px 8px; border: 1px solid var(--border);
+      border-radius: 5px; background: #10141c;
+    }
+    .speed-slider { width: 88px; accent-color: var(--accent); cursor: pointer; }
+    .speed-val {
+      font-family: ui-monospace, Consolas, monospace; font-size: 12px;
+      color: var(--gold); min-width: 42px; text-align: right;
+    }
+    .scrubber-row { display: flex; align-items: center; gap: 10px; }
+    .scrubber-wrap { position: relative; flex: 1; height: 18px; display: flex; align-items: center; }
+    .phase-bar {
+      width: 100%; height: 9px; border-radius: 99px; overflow: hidden;
+      display: flex; border: 1px solid var(--border); background: #0b0e14;
+    }
+    input#scrubber {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      -webkit-appearance: none; appearance: none; background: transparent; cursor: ew-resize;
+    }
+    input#scrubber::-webkit-slider-thumb {
+      -webkit-appearance: none; appearance: none;
+      width: 11px; height: 16px; border-radius: 3px;
+      background: #f8fafc; border: 1.5px solid #0e1116; box-shadow: 0 1px 4px rgba(0,0,0,0.5);
+    }
+    .legend { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); }
+    .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 3px; }
+    .move-strip { display: flex; align-items: center; gap: 6px; overflow-x: auto; padding-bottom: 2px; }
+    .move-btn { padding: 4px 10px; font-weight: 500; }
+    .move-btn.json-btn { border-color: #2f5e73; color: #9be7ff; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <span class="brand">光点计划：八角笼 · 全角色 &amp; 全武器 3渲2 集成台</span>
+      <div class="sep"></div>
+      <select id="charSelect" title="切换既有角色模板"></select>
+      <label class="chk" title="切换角色时自动装备其本命武器">
+        <input id="linkCharWeapon" type="checkbox" checked />联动兵器
+      </label>
+      <select id="weaponSelect" title="切换全部 8 把既有兵器"></select>
+      <button id="syncWeaponBtn" title="切回当前角色本命兵器">本命兵器</button>
+      <div class="sep"></div>
+      <label class="btn" for="actionFile">载入 JSON</label>
+      <input id="actionFile" type="file" accept=".json" multiple />
+      <label class="btn" for="glbFile">载入 .glb</label>
+      <input id="glbFile" type="file" accept=".glb" multiple />
+      <div class="spacer"></div>
+      <button id="togglePanelBtn">收起档案</button>
+    </header>
+
+    <div class="workspace">
+      <aside class="side-panel" id="sidePanel">
+        <div class="tabs">
+          <button id="tabCharBtn" class="active">角色档案 (8)</button>
+          <button id="tabWeaponBtn">兵器档案 (8)</button>
+        </div>
+        <div class="panel-scroll" id="charPanelBody"></div>
+        <div class="panel-scroll hidden" id="weaponPanelBody"></div>
+      </aside>
+
+      <main class="stage-wrap" id="stageWrap">
+        <div class="hud-top-left" id="modelStatus"></div>
+        <div class="hud-top-right">
+          <button id="toggleTrail" class="active">3渲2 刀光</button>
+          <button id="toggleHitbox">立体判定体</button>
+          <button id="toggleEcho">3D 残影</button>
+          <button id="toggleWall">窄墙柱</button>
+          <button id="toggleChar" class="active">角色</button>
+          <button id="toggleWeapon" class="active">兵器</button>
+          <button id="toggleFloor">象牙石板</button>
+        </div>
+        <div class="hud-bottom">
+          <div class="hud-bottom-left">
+            <span class="pill phase" id="phaseBadge">准备中...</span>
+            <span class="pill" id="subtitleBadge"></span>
+          </div>
+          <div class="cam-bar">
+            <button class="cam-btn active" data-cam="iso">2.5D 俯视</button>
+            <button class="cam-btn" data-cam="side">侧面</button>
+            <button class="cam-btn" data-cam="front">正面</button>
+            <button class="cam-btn" data-cam="top">正俯视</button>
+            <button class="cam-btn" data-cam="weapon">特写</button>
+          </div>
+        </div>
+        <div class="drop-hint" id="dropHint">松开鼠标载入 .glb 或 .action.json / .vfx.json</div>
+      </main>
+    </div>
+
+    <footer class="footer">
+      <div class="controls">
+        <button id="playBtn" class="active">暂停</button>
+        <button id="stepBackBtn">◀ 10ms</button>
+        <button id="stepFwdBtn">10ms ▶</button>
+        <span class="time-readout" id="timeReadout">0.00s / 0.00s</span>
+        <div class="speed-group" title="S 切换慢放，按住 Shift 临时进入 0.1x，[ / ] 调倍速">
+          <span class="hint">慢放:</span>
+          <button class="spd" data-spd="0.05">0.05x</button>
+          <button class="spd" data-spd="0.15">0.15x</button>
+          <button class="spd" data-spd="0.4">0.4x</button>
+          <button class="spd active" data-spd="1">1.0x</button>
+          <input id="speedSlider" class="speed-slider" type="range" min="0.02" max="1.5" step="0.01" value="1" />
+          <span class="speed-val" id="speedReadout">1.00x</span>
+          <button id="slowMoToggle">慢放</button>
+        </div>
+        <div class="spacer"></div>
+        <span class="hint">1~9 切招 · Space 暂停 · S 慢放 · Shift 0.1x · ←/→ 逐帧</span>
+        <button id="loopBtn" class="active">循环</button>
+      </div>
+
+      <div class="scrubber-row">
+        <div class="scrubber-wrap">
+          <div class="phase-bar" id="phaseBar"></div>
+          <input id="scrubber" type="range" min="0" max="1000" value="0" />
+        </div>
+        <div class="legend">
+          <span><i style="background:#f59e0b"></i>起势</span>
+          <span><i style="background:#f97316"></i>斩击判定</span>
+          <span><i style="background:#fb7185"></i>顿帧/残心</span>
+          <span><i style="background:#64748b"></i>收势</span>
+        </div>
+      </div>
+
+      <div class="move-strip" id="moveStrip"></div>
+    </footer>
+  </div>
+  <!--__SHOWCASE_BUNDLE_SCRIPT__-->
+  <!--__SHOWCASE_APP_SCRIPT__-->
+</body>
+</html>

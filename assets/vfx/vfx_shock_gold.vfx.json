@@ -1,0 +1,43 @@
+{
+  "protocolVersion": "0.2-draft",
+  "id": "vfx_shock_gold",
+  "displayName": "鎏金震地冲击波",
+  "tags": ["impact", "shock", "gold", "ground"],
+  "description": "落地重劈与鞘撞震击复合特效：双层鎏金硬边贴地波环 + 放射状菱形碎火。",
+  "palette": {
+    "shadowHex": "#4A341C",
+    "rimHex": "#F59E0B",
+    "coreHex": "#FFD479",
+    "edgeHex": "#FFFBEB",
+    "sparkAHex": "#FFF7CC",
+    "sparkBHex": "#F59E0B"
+  },
+  "layers": [
+    {
+      "id": "ground_double_ring",
+      "kind": "cel_ring",
+      "delayNorm": 0.0,
+      "durationNorm": 1.0,
+      "align": "world_up",
+      "params": {
+        "radius": 0.16,
+        "maxRadius": 1.45,
+        "width": 0.16,
+        "ringCount": 2,
+        "opacity": 0.92
+      }
+    },
+    {
+      "id": "impact_sparks",
+      "kind": "cel_burst",
+      "delayNorm": 0.0,
+      "durationNorm": 0.72,
+      "params": {
+        "particleCount": 10,
+        "scale": 0.9,
+        "seed": 7,
+        "opacity": 0.94
+      }
+    }
+  ]
+}

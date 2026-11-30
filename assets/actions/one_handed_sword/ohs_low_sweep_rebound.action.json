@@ -1,0 +1,95 @@
+{
+  "protocolVersion": "0.2-draft",
+  "id": "ohs_low_sweep_rebound",
+  "displayName": "剪月·贴地回撩",
+  "meta": {
+    "sourceType": "weapon",
+    "weaponTags": ["blade", "one_handed"],
+    "intentTags": ["force_retreat", "break_balance", "seal_flank"],
+    "cooldown": 0.25,
+    "description": "伏低重心以宽弧贴地横扫，横拨扯乱对手重心并迫使其交出短跳或后撤；窄地宽挥会被墙柱弹刀。"
+  },
+  "rules": {
+    "requires": [{ "op": "has_weapon_tag", "key": "one_handed" }],
+    "costs": { "spirit": 0, "stamina": 15 },
+    "timedEffects": [],
+    "hookedEffects": []
+  },
+  "timeline": {
+    "phases": { "startup": 0.22, "active": 0.13, "recovery": 0.28 },
+    "windows": [
+      { "id": "low_cancel", "kind": "cancelable", "tStart": 0.45, "tEnd": 0.63, "allowTags": ["blade", "one_handed", "evade"] }
+    ]
+  },
+  "motionTracks": {
+    "body": [
+      { "t": 0.00, "lunge": -0.10, "strafe": 0.12, "z": 0.0, "tiltRad": 0.12, "yawOffsetRad": 0.35, "ease": "outQuad" },
+      { "t": 0.22, "lunge": 0.62, "strafe": -0.18, "z": 0.0, "tiltRad": 0.30, "yawOffsetRad": -0.42, "ease": "inExpo" },
+      { "t": 0.63, "lunge": 0.55, "strafe": -0.12, "z": 0.0, "tiltRad": 0.00, "yawOffsetRad": 0.00, "ease": "outQuad" }
+    ],
+    "sockets": {
+      "weapon_main": [
+        { "t": 0.00, "pos": [0.46, 0.32, -0.05], "rotRad": [0.16, 1.55, 0.08], "ease": "outQuad" },
+        { "t": 0.22, "pos": [-0.12, 0.26, 0.68], "rotRad": [0.06, -1.32, -0.08], "ease": "inExpo" },
+        { "t": 0.35, "pos": [-0.36, 0.34, 0.44], "rotRad": [0.04, -1.70, -0.10], "ease": "outExpo" },
+        { "t": 0.63, "pos": [0.34, 0.70, 0.28], "rotRad": [0.02, 0.22, 0.00], "ease": "outQuad" }
+      ],
+      "sheath": [
+        { "t": 0.00, "pos": [-0.38, 0.46, 0.10], "rotRad": [0.12, -0.45, 0.0], "ease": "outQuad" },
+        { "t": 0.22, "pos": [-0.46, 0.44, -0.24], "rotRad": [0.22, -0.80, 0.0], "ease": "outExpo" },
+        { "t": 0.63, "pos": [-0.36, 0.56, 0.06], "rotRad": [0.10, -0.35, 0.0], "ease": "outQuad" }
+      ]
+    }
+  },
+  "hitWindows": [
+    {
+      "id": "low_rebound_arc",
+      "tStart": 0.21,
+      "tEnd": 0.34,
+      "geometry": {
+        "shape": "annular_sector",
+        "frame": "actor_facing",
+        "minReach": 0.35,
+        "maxReach": 2.25,
+        "arcStartRad": -1.28,
+        "arcEndRad": 1.25,
+        "verticalPlane": "low",
+        "checkWallClank": true
+      },
+      "sweetSpot": { "idealMin": 1.10, "idealMax": 2.18, "sweetBonus": 1.20, "innerEfficiency": 0.68 },
+      "math": {
+        "domainLayer": "momentum",
+        "dynamics": { "impulse": 1.12, "penetration": 0.96, "initiative": 0.98, "guardBreakBias": 1.05 },
+        "shaping": { "balanceDelta": -0.34, "forceRetreat": 0.62, "pushAngleRad": -1.15, "guardDisrupt": 0.34 },
+        "sensitivity": {
+          "balanceDeficit": 1.05,
+          "freedomDeficit": 1.20,
+          "guardExposure": 0.95,
+          "recoveryWindow": 0.85,
+          "prepAbsence": 0.65,
+          "cognitiveDisrupt": 0.55
+        }
+      }
+    }
+  ],
+  "vfxCues": [
+    {
+      "id": "low_arc_ribbon",
+      "cue": "slash_primary",
+      "fallbackVfxId": "vfx_slash_silver",
+      "tStart": 0.19,
+      "tEnd": 0.37,
+      "socket": "blade_base",
+      "secondarySocket": "blade_tip",
+      "intensity": 1.2
+    }
+  ],
+  "echoSpec": {
+    "snapshotAt": 0.27,
+    "cue": "slash_primary",
+    "glowColorHex": "#C8F1FF",
+    "stackOffsetAngleRad": -0.45,
+    "stackOffsetStep": 0.14,
+    "convergenceScale": 1.32
+  }
+}

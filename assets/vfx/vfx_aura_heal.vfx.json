@@ -1,0 +1,42 @@
+{
+  "protocolVersion": "0.2-draft",
+  "id": "vfx_aura_heal",
+  "displayName": "战术修复聚能环",
+  "tags": ["aura", "heal", "ring", "tactical"],
+  "description": "战术回复读条期间的翠绿双层扩散灵环与柔和星辉。",
+  "palette": {
+    "shadowHex": "#1B4D2E",
+    "rimHex": "#22C55E",
+    "coreHex": "#7DFF9E",
+    "edgeHex": "#F0FDF4"
+  },
+  "echoTintHex": "#7DFF9E",
+  "layers": [
+    {
+      "id": "heal_rings",
+      "kind": "cel_ring",
+      "delayNorm": 0.0,
+      "durationNorm": 1.0,
+      "align": "world_up",
+      "params": {
+        "radius": 0.26,
+        "maxRadius": 1.05,
+        "width": 0.12,
+        "ringCount": 2,
+        "opacity": 0.85
+      }
+    },
+    {
+      "id": "heal_glint",
+      "kind": "cel_glint",
+      "delayNorm": 0.15,
+      "durationNorm": 0.75,
+      "offsetLocal": [0.0, 0.75, 0.0],
+      "params": {
+        "power": 0.85,
+        "scale": 0.95,
+        "fadeCurve": "bell"
+      }
+    }
+  ]
+}

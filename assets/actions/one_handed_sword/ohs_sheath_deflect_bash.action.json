@@ -1,0 +1,133 @@
+{
+  "protocolVersion": "0.2-draft",
+  "id": "ohs_sheath_deflect_bash",
+  "displayName": "鞘鸣·横撞",
+  "meta": {
+    "sourceType": "weapon",
+    "weaponTags": ["one_handed", "sheathable"],
+    "intentTags": ["break_balance", "setup_prep", "interrupt"],
+    "cooldown": 0.35,
+    "description": "左手黑铁剑鞘悍然横撞拨开敌方防线，右手直剑倒拖蓄势；起手快、破防高，命中授予「鞘击抢势」预备。"
+  },
+  "rules": {
+    "requires": [
+      { "op": "has_socket", "key": "sheath" }
+    ],
+    "costs": { "spirit": 0, "stamina": 12 },
+    "timedEffects": [
+      { "t": 0.14, "effect": { "op": "add_state", "key": "sheathFlow", "delta": 1 } }
+    ],
+    "hookedEffects": [
+      {
+        "hook": "on_hit",
+        "effect": {
+          "op": "grant_prep",
+          "prep": {
+            "id": "counter_tempo",
+            "label": "鞘击抢势",
+            "duration": 3.0,
+            "potency": 0.55
+          }
+        }
+      }
+    ]
+  },
+  "timeline": {
+    "phases": { "startup": 0.14, "active": 0.10, "recovery": 0.22 },
+    "windows": [
+      { "id": "sheath_guard_cover", "kind": "guard_override", "tStart": 0.04, "tEnd": 0.18, "guardArcHalfRad": 1.35 },
+      { "id": "bash_cancel", "kind": "cancelable", "tStart": 0.30, "tEnd": 0.46, "allowTags": ["blade", "one_handed", "evade"] }
+    ]
+  },
+  "motionTracks": {
+    "body": [
+      { "t": 0.00, "lunge": 0.00, "strafe": -0.08, "z": 0.0, "tiltRad": -0.10, "yawOffsetRad": -0.25, "ease": "outQuad" },
+      { "t": 0.14, "lunge": 0.52, "strafe": 0.06, "z": 0.0, "tiltRad": 0.20, "yawOffsetRad": 0.32, "ease": "inExpo" },
+      { "t": 0.46, "lunge": 0.48, "strafe": 0.02, "z": 0.0, "tiltRad": 0.00, "yawOffsetRad": 0.00, "ease": "outQuad" }
+    ],
+    "sockets": {
+      "weapon_main": [
+        { "t": 0.00, "pos": [0.42, 0.66, -0.18], "rotRad": [0.22, 1.35, 0.12], "ease": "outQuad" },
+        { "t": 0.14, "pos": [0.48, 0.62, -0.28], "rotRad": [0.28, 1.75, 0.18], "ease": "outQuad" },
+        { "t": 0.46, "pos": [0.34, 0.72, 0.28], "rotRad": [0.04, 0.25, 0.00], "ease": "outQuad" }
+      ],
+      "sheath": [
+        { "t": 0.00, "pos": [-0.46, 0.78, 0.08], "rotRad": [0.00, -1.35, 0.15], "ease": "outQuad" },
+        { "t": 0.14, "pos": [0.18, 0.82, 0.68], "rotRad": [0.00, 0.78, -0.10], "ease": "inExpo" },
+        { "t": 0.24, "pos": [0.26, 0.80, 0.62], "rotRad": [0.04, 0.95, -0.12], "ease": "outExpo" },
+        { "t": 0.46, "pos": [-0.36, 0.56, 0.06], "rotRad": [0.10, -0.35, 0.00], "ease": "outQuad" }
+      ]
+    }
+  },
+  "hitWindows": [
+    {
+      "id": "sheath_impact",
+      "tStart": 0.13,
+      "tEnd": 0.23,
+      "geometry": {
+        "shape": "annular_sector",
+        "frame": "actor_facing",
+        "minReach": 0.25,
+        "maxReach": 1.65,
+        "arcStartRad": -0.78,
+        "arcEndRad": 0.95,
+        "verticalPlane": "mid",
+        "checkWallClank": false
+      },
+      "sweetSpot": { "idealMin": 0.65, "idealMax": 1.55, "sweetBonus": 1.16, "innerEfficiency": 0.92 },
+      "math": {
+        "domainLayer": "momentum",
+        "dynamics": { "impulse": 1.38, "penetration": 0.52, "initiative": 1.38, "guardBreakBias": 1.35 },
+        "shaping": { "balanceDelta": -0.36, "forceRetreat": 0.72, "pushAngleRad": 0.42, "guardDisrupt": 0.48 },
+        "sensitivity": {
+          "balanceDeficit": 0.55,
+          "freedomDeficit": 0.60,
+          "guardExposure": 0.65,
+          "recoveryWindow": 1.05,
+          "prepAbsence": 0.40,
+          "cognitiveDisrupt": 0.50
+        },
+        "shieldRules": { "overloadMult": 1.24, "armorWearMult": 0.75 }
+      }
+    }
+  ],
+  "vfxCues": [
+    {
+      "id": "sheath_shock",
+      "cue": "impact_heavy",
+      "fallbackVfxId": "vfx_shock_gold",
+      "tStart": 0.14,
+      "tEnd": 0.28,
+      "socket": "sheath_tip",
+      "intensity": 1.15
+    },
+    {
+      "id": "sheath_spark",
+      "cue": "impact_hit",
+      "fallbackVfxId": "vfx_hit_spark_amber",
+      "tStart": 0.14,
+      "tEnd": 0.25,
+      "socket": "sheath_tip",
+      "triggerHook": "on_hit",
+      "intensity": 1.25
+    },
+    {
+      "id": "sheath_hitstop",
+      "cue": "hitstop_light",
+      "fallbackVfxId": "vfx_hitstop_light",
+      "tStart": 0.13,
+      "tEnd": 0.23,
+      "socket": "sheath_tip",
+      "triggerHook": "on_hit",
+      "intensity": 1.0
+    }
+  ],
+  "echoSpec": {
+    "snapshotAt": 0.16,
+    "cue": "slash_offhand",
+    "glowColorHex": "#F5B942",
+    "stackOffsetAngleRad": 0.45,
+    "stackOffsetStep": 0.12,
+    "convergenceScale": 1.25
+  }
+}

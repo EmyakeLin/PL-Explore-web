@@ -1,0 +1,27 @@
+{
+  "name": "lightpoint-octagon-combat-engine",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "光点计划：八角笼 — 通用战斗演绎纯逻辑核心引擎",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "explore:sample": "node --import tsx scripts/sample-exploration.mjs",
+    "simulate": "node scripts/simulate.mjs",
+    "play": "vite --port 4173 --open /",
+    "viewer": "vite --port 4173 --open /develop_skills/action-asset-protocol/tools/action-viewer.html",
+    "showcase:build": "node scripts/build-showcase.mjs",
+    "build": "vite build"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3",
+    "vite": "^7.3.8",
+    "vitest": "^3.0.5"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  }
+}

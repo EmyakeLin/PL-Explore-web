@@ -1,0 +1,24 @@
+{
+  "protocolVersion": "0.2-draft",
+  "id": "vfx_hitstop_heavy",
+  "displayName": "重击终结顿帧反馈",
+  "tags": ["camera", "hitstop", "heavy", "finisher"],
+  "description": "居合弹射、踏跃断岳与贯日决刺的强打击顿帧与震屏反馈层。",
+  "palette": {
+    "shadowHex": "#121724",
+    "rimHex": "#F59E0B",
+    "coreHex": "#FDE047",
+    "edgeHex": "#FFFFFF"
+  },
+  "layers": [
+    {
+      "id": "cam_heavy",
+      "kind": "camera_cue",
+      "params": {
+        "hitstopMs": 72,
+        "shakeAmp": 0.2,
+        "fadeCurve": "spike"
+      }
+    }
+  ]
+}

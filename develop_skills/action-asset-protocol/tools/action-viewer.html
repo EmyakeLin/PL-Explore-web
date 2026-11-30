@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>光点计划 · 共用 3渲2 渲染器 3D 动作查看器（单手剑有鞘）</title>
+  <style>
+    :root {
+      --bg: #0f1219;
+      --panel: #151a23;
+      --panel-2: #1c2330;
+      --border: #2a3446;
+      --text: #e8eef7;
+      --muted: #8a9ab0;
+      --accent: #67e8f9;
+      --gold: #fde047;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font: 13px/1.45 "Segoe UI", system-ui, -apple-system, sans-serif;
+      overflow: hidden;
+      user-select: none;
+    }
+    .app {
+      display: grid;
+      grid-template-rows: 44px 1fr 122px;
+      height: 100vh;
+    }
+    .topbar {
+      display: flex; align-items: center; gap: 7px; padding: 0 12px;
+      background: var(--panel); border-bottom: 1px solid var(--border); overflow-x: auto;
+    }
+    .brand { font-weight: 600; color: var(--accent); white-space: nowrap; }
+    select, button, label.btn {
+      background: var(--panel-2); color: var(--text);
+      border: 1px solid var(--border); border-radius: 5px;
+      padding: 4px 10px; font-size: 12px; cursor: pointer; white-space: nowrap;
+      transition: border-color 0.12s, background 0.12s;
+    }
+    button:hover, label.btn:hover, select:hover { border-color: var(--accent); }
+    button.active { background: #143242; border-color: var(--accent); color: var(--accent); }
+    input[type="file"] { display: none; }
+    .spacer { flex: 1; }
+    .hint { color: var(--muted); font-size: 11px; white-space: nowrap; }
+
+    .stage-wrap {
+      position: relative;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 42%, #1d2636 0%, #0e1118 82%);
+    }
+    .hud-top-left {
+      position: absolute; left: 12px; top: 10px; z-index: 3;
+      display: flex; gap: 6px; flex-wrap: wrap; pointer-events: none;
+    }
+    .hud-top-right {
+      position: absolute; right: 12px; top: 10px; z-index: 3;
+      display: flex; gap: 6px; flex-wrap: wrap;
+    }
+    .hud-bottom {
+      position: absolute; left: 12px; right: 12px; bottom: 10px; z-index: 3;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      pointer-events: none;
+    }
+    .hud-bottom-left { display: flex; align-items: center; gap: 8px; }
+    .cam-bar { display: flex; gap: 6px; pointer-events: auto; }
+    .pill {
+      background: rgba(15, 18, 25, 0.86); border: 1px solid var(--border);
+      border-radius: 5px; padding: 3px 9px;
+      font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: var(--text);
+    }
+    .pill.ok { border-color: #34d399; color: #6ee7b7; }
+    .pill.warn { border-color: var(--gold); color: var(--gold); }
+    .pill.phase {
+      font-family: "Segoe UI", system-ui, sans-serif;
+      font-weight: 600; font-size: 12px; border-color: #3b4b63;
+    }
+    .drop-hint {
+      position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+      background: rgba(14, 17, 22, 0.88); border: 2px dashed var(--accent);
+      font-size: 15px; color: var(--accent); z-index: 20;
+    }
+    .drop-hint.show { display: flex; }
+
+    .footer {
+      background: var(--panel); border-top: 1px solid var(--border);
+      padding: 8px 12px; display: flex; flex-direction: column; gap: 7px;
+    }
+    .controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .time-readout {
+      font-family: ui-monospace, Consolas, monospace; font-size: 12px;
+      color: var(--accent); min-width: 102px;
+    }
+    .speed-group {
+      display: flex; align-items: center; gap: 5px;
+      padding: 2px 8px; border: 1px solid var(--border);
+      border-radius: 5px; background: #10141c;
+    }
+    .speed-slider { width: 92px; accent-color: var(--accent); cursor: pointer; }
+    .speed-val {
+      font-family: ui-monospace, Consolas, monospace; font-size: 12px;
+      color: var(--gold); min-width: 42px; text-align: right;
+    }
+
+    .scrubber-row { display: flex; align-items: center; gap: 10px; }
+    .scrubber-wrap { position: relative; flex: 1; height: 18px; display: flex; align-items: center; }
+    .phase-bar {
+      width: 100%; height: 9px; border-radius: 99px; overflow: hidden;
+      display: flex; border: 1px solid var(--border); background: #0b0e14;
+    }
+    input#scrubber {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      -webkit-appearance: none; appearance: none; background: transparent; cursor: ew-resize;
+    }
+    input#scrubber::-webkit-slider-thumb {
+      -webkit-appearance: none; appearance: none;
+      width: 11px; height: 16px; border-radius: 3px;
+      background: #f8fafc; border: 1.5px solid #0e1116; box-shadow: 0 1px 4px rgba(0,0,0,0.5);
+    }
+    .legend { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); }
+    .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 3px; }
+
+    .move-strip { display: flex; align-items: center; gap: 6px; overflow-x: auto; padding-bottom: 2px; }
+    .move-btn { padding: 4px 10px; font-weight: 500; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <span class="brand">单手剑（有鞘）3D 动作预览 · 共用游戏 3渲2 渲染器</span>
+      <select id="weaponModelSelect" title="切换真实 .glb 武器模型"></select>
+      <label class="btn" for="actionFile">载入 JSON</label>
+      <input id="actionFile" type="file" accept=".json" multiple />
+      <label class="btn" for="glbFile">载入 .glb</label>
+      <input id="glbFile" type="file" accept=".glb" multiple />
+      <div class="spacer"></div>
+      <span class="hint">1~8 切招 · Space 暂停 · S 慢放 · 按住 Shift 瞬时 0.1x · ←/→ 逐帧</span>
+    </header>
+
+    <main class="stage-wrap" id="stageWrap">
+      <div class="hud-top-left" id="modelStatus"></div>
+      <div class="hud-top-right">
+        <button id="toggleTrail" class="active">3渲2 刀光</button>
+        <button id="toggleHitbox">立体判定体</button>
+        <button id="toggleEcho">3D 残影</button>
+        <button id="toggleWall">窄墙柱</button>
+      </div>
+      <div class="hud-bottom">
+        <div class="hud-bottom-left">
+          <span class="pill phase" id="phaseBadge">准备中...</span>
+          <span class="pill" id="subtitleBadge"></span>
+        </div>
+        <div class="cam-bar">
+          <button class="cam-btn active" data-cam="iso">2.5D 俯视</button>
+          <button class="cam-btn" data-cam="side">侧面</button>
+          <button class="cam-btn" data-cam="front">正面</button>
+          <button class="cam-btn" data-cam="top">正俯视</button>
+        </div>
+      </div>
+      <div class="drop-hint" id="dropHint">松开鼠标载入 .glb 或 .action.json</div>
+    </main>
+
+    <footer class="footer">
+      <div class="controls">
+        <button id="playBtn" class="active">暂停</button>
+        <button id="stepBackBtn">◀ 10ms</button>
+        <button id="stepFwdBtn">10ms ▶</button>
+        <span class="time-readout" id="timeReadout">0.00s / 0.00s</span>
+        <div class="speed-group" title="S 切换慢放，按住 Shift 临时进入 0.1x，[ / ] 调倍速">
+          <span class="hint">慢放:</span>
+          <button class="spd" data-spd="0.05">0.05x</button>
+          <button class="spd" data-spd="0.15">0.15x</button>
+          <button class="spd" data-spd="0.4">0.4x</button>
+          <button class="spd active" data-spd="1">1.0x</button>
+          <input id="speedSlider" class="speed-slider" type="range" min="0.02" max="1.5" step="0.01" value="1" />
+          <span class="speed-val" id="speedReadout">1.00x</span>
+          <button id="slowMoToggle">慢放</button>
+        </div>
+        <div class="spacer"></div>
+        <button id="loopBtn" class="active">循环</button>
+      </div>
+
+      <div class="scrubber-row">
+        <div class="scrubber-wrap">
+          <div class="phase-bar" id="phaseBar"></div>
+          <input id="scrubber" type="range" min="0" max="1000" value="0" />
+        </div>
+        <div class="legend">
+          <span><i style="background:#f59e0b"></i>起势</span>
+          <span><i style="background:#f97316"></i>斩击判定</span>
+          <span><i style="background:#fb7185"></i>顿帧/残心</span>
+          <span><i style="background:#64748b"></i>收势</span>
+        </div>
+      </div>
+
+      <div class="move-strip" id="moveStrip"></div>
+    </footer>
+  </div>
+
+  <script type="module" src="/src/viewer/main.ts"></script>
+</body>
+</html>

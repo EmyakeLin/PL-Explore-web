@@ -1,0 +1,30 @@
+{
+  "protocolVersion": "0.2-draft",
+  "id": "vfx_aura_evade",
+  "displayName": "退势闪避风环",
+  "tags": ["aura", "evade", "ring", "movement"],
+  "description": "闪避位移瞬间在脚下展开的青绿轻盈风环。",
+  "palette": {
+    "shadowHex": "#1F4F42",
+    "rimHex": "#34D399",
+    "coreHex": "#90F2C8",
+    "edgeHex": "#ECFDF5"
+  },
+  "echoTintHex": "#90F2C8",
+  "layers": [
+    {
+      "id": "evade_ground_ring",
+      "kind": "cel_ring",
+      "delayNorm": 0.0,
+      "durationNorm": 1.0,
+      "align": "world_up",
+      "params": {
+        "radius": 0.22,
+        "maxRadius": 0.95,
+        "width": 0.11,
+        "ringCount": 1,
+        "opacity": 0.82
+      }
+    }
+  ]
+}

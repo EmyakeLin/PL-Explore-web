@@ -1,0 +1,29 @@
+{
+  "protocolVersion": "0.2-draft",
+  "id": "vfx_hit_spark_amber",
+  "displayName": "琥珀爆裂火星",
+  "tags": ["hit", "spark", "burst", "amber", "clash"],
+  "description": "命中、拼刀或机关弹鞘瞬间飞溅的 12 道硬边菱形火星与核心闪芒。",
+  "palette": {
+    "shadowHex": "#4A2E1A",
+    "rimHex": "#F97316",
+    "coreHex": "#FFE082",
+    "edgeHex": "#FFFFFF",
+    "sparkAHex": "#FFFFFF",
+    "sparkBHex": "#FFE082"
+  },
+  "layers": [
+    {
+      "id": "radial_sparks",
+      "kind": "cel_burst",
+      "delayNorm": 0.0,
+      "durationNorm": 1.0,
+      "params": {
+        "particleCount": 14,
+        "scale": 1.0,
+        "seed": 3,
+        "opacity": 0.96
+      }
+    }
+  ]
+}

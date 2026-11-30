@@ -1,0 +1,176 @@
+{
+  "protocolVersion": "0.2-draft",
+  "id": "katana_iaido_eject",
+  "displayName": "机关鞘·弹射居合斩",
+  "extends": "../templates/base_melee_wide_cleave.template.json",
+  "meta": {
+    "sourceType": "weapon",
+    "weaponTags": ["blade", "spring_eject"],
+    "intentTags": ["finisher", "press_center"],
+    "cooldown": 0.4,
+    "description": "要求刀在鞘中；起手瞬间释放机关鞘压力，高速突进横斩，吃满迫退失衡与蓄压预备。"
+  },
+  "rules": {
+    "requires": [
+      { "op": "has_socket", "key": "sheath" },
+      { "op": "state_eq", "key": "sheathed", "value": true }
+    ],
+    "costs": {
+      "spirit": 0,
+      "stamina": 16,
+      "consumePreps": ["sheath_charge"]
+    },
+    "timedEffects": [
+      {
+        "t": 0.06,
+        "effect": { "op": "set_state", "key": "sheathed", "value": false }
+      },
+      {
+        "t": 0.06,
+        "effect": { "op": "set_state", "key": "sheathPressure", "value": 0.0 }
+      }
+    ],
+    "hookedEffects": [
+      {
+        "hook": "on_clash_win",
+        "effect": {
+          "op": "grant_prep",
+          "prep": {
+            "id": "iaido_follow_tempo",
+            "label": "居合余势",
+            "duration": 2.2,
+            "potency": 0.4
+          }
+        }
+      }
+    ]
+  },
+  "timeline": {
+    "phases": {
+      "startup": 0.16,
+      "active": 0.10,
+      "recovery": 0.28
+    },
+    "windows": [
+      {
+        "id": "follow_cancel",
+        "kind": "cancelable",
+        "tStart": 0.38,
+        "tEnd": 0.54,
+        "allowTags": ["evade", "blade", "sheathable"]
+      }
+    ]
+  },
+  "motionTracks": {
+    "body": [
+      { "t": 0.00, "lunge": 0.0, "strafe": 0.0, "z": 0.0, "tiltRad": -0.22, "ease": "outQuad" },
+      { "t": 0.16, "lunge": 1.35, "strafe": 0.0, "z": 0.0, "tiltRad": 0.30, "ease": "inExpo" },
+      { "t": 0.54, "lunge": 1.55, "strafe": 0.0, "z": 0.0, "tiltRad": 0.00, "ease": "outQuad" }
+    ],
+    "sockets": {
+      "weapon_main": [
+        { "t": 0.00, "pos": [-0.30, 0.38, 0.08], "rotRad": [0.0, -2.15, 0.10], "ease": "step" },
+        { "t": 0.16, "pos": [0.22, 0.44, 0.62], "rotRad": [0.0, 1.45, 0.00], "ease": "inExpo" },
+        { "t": 0.54, "pos": [0.28, 0.42, 0.30], "rotRad": [0.0, 0.40, 0.00], "ease": "outQuad" }
+      ],
+      "sheath": [
+        { "t": 0.00, "pos": [-0.32, 0.36, 0.05], "rotRad": [0.0, -0.30, 0.0], "param": 1.0, "ease": "linear" },
+        { "t": 0.08, "pos": [-0.46, 0.34, -0.22], "rotRad": [0.0, -0.55, 0.0], "param": 0.0, "ease": "outExpo" },
+        { "t": 0.54, "pos": [-0.32, 0.36, 0.05], "rotRad": [0.0, -0.30, 0.0], "param": 0.0, "ease": "outQuad" }
+      ]
+    }
+  },
+  "hitWindows": [
+    {
+      "id": "eject_slash",
+      "tStart": 0.15,
+      "tEnd": 0.25,
+      "geometry": {
+        "shape": "annular_sector",
+        "frame": "actor_facing",
+        "minReach": 0.35,
+        "maxReach": 2.25,
+        "arcStartRad": -1.10,
+        "arcEndRad": 1.10,
+        "verticalPlane": "mid",
+        "checkWallClank": true
+      },
+      "sweetSpot": {
+        "idealMin": 1.05,
+        "idealMax": 2.15,
+        "sweetBonus": 1.24,
+        "innerEfficiency": 0.62
+      },
+      "math": {
+        "domainLayer": "momentum",
+        "dynamics": {
+          "impulse": 1.35,
+          "penetration": 1.38,
+          "initiative": 1.45,
+          "guardBreakBias": 1.15
+        },
+        "shaping": {
+          "balanceDelta": -0.28,
+          "forceRetreat": 0.65,
+          "pushAngleRad": 0.0,
+          "guardDisrupt": 0.30
+        },
+        "sensitivity": {
+          "balanceDeficit": 1.35,
+          "freedomDeficit": 0.95,
+          "guardExposure": 1.25,
+          "recoveryWindow": 1.10,
+          "prepAbsence": 0.70,
+          "cognitiveDisrupt": 0.55
+        },
+        "shieldRules": {
+          "overloadMult": 1.12,
+          "bruteBypassBonus": 0.08,
+          "armorWearMult": 1.10
+        },
+        "prepOps": {
+          "consumes": ["sheath_charge"]
+        }
+      }
+    }
+  ],
+  "vfxCues": [
+    {
+      "id": "sheath_burst",
+      "cue": "impact_hit",
+      "fallbackVfxId": "vfx_hit_spark_amber",
+      "tStart": 0.06,
+      "tEnd": 0.18,
+      "socket": "sheath",
+      "intensity": 1.2
+    },
+    {
+      "id": "iaido_ribbon",
+      "cue": "slash_primary",
+      "fallbackVfxId": "vfx_slash_amber",
+      "tStart": 0.14,
+      "tEnd": 0.29,
+      "socket": "blade_base",
+      "secondarySocket": "blade_tip",
+      "intensity": 1.35
+    },
+    {
+      "id": "iaido_hitstop",
+      "cue": "hitstop_heavy",
+      "fallbackVfxId": "vfx_hitstop_heavy",
+      "tStart": 0.15,
+      "tEnd": 0.25,
+      "socket": "blade_tip",
+      "triggerHook": "on_hit",
+      "intensity": 0.9
+    }
+  ],
+  "echoSpec": {
+    "snapshotAt": 0.20,
+    "cue": "slash_primary",
+    "glowColorHex": "#FF9E29",
+    "stackOffsetAngleRad": 0.22,
+    "stackOffsetStep": 0.14,
+    "convergenceScale": 1.5
+  }
+}

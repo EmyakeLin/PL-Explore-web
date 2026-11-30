@@ -1,0 +1,98 @@
+{
+  "protocolVersion": "0.2-draft",
+  "id": "ohs_crescent_draw",
+  "displayName": "流霜·旋步斜掠",
+  "meta": {
+    "sourceType": "weapon",
+    "weaponTags": ["blade", "one_handed"],
+    "intentTags": ["seal_flank", "press_center"],
+    "cooldown": 0.15,
+    "description": "向右前弧步切入敌方防线盲区，寒银直剑自左下反撩划出斜月寒光；收鞘态亦可顺势拔剑而出。"
+  },
+  "rules": {
+    "requires": [{ "op": "has_weapon_tag", "key": "one_handed" }],
+    "costs": { "spirit": 0, "stamina": 13 },
+    "timedEffects": [
+      { "t": 0.08, "effect": { "op": "set_state", "key": "sheathed", "value": false } }
+    ],
+    "hookedEffects": []
+  },
+  "timeline": {
+    "phases": { "startup": 0.16, "active": 0.11, "recovery": 0.23 },
+    "windows": [
+      { "id": "strafe_cancel", "kind": "cancelable", "tStart": 0.34, "tEnd": 0.50, "allowTags": ["blade", "one_handed", "evade"] }
+    ]
+  },
+  "motionTracks": {
+    "body": [
+      { "t": 0.00, "lunge": 0.00, "strafe": 0.00, "z": 0.0, "tiltRad": -0.10, "yawOffsetRad": -0.15, "ease": "outQuad" },
+      { "t": 0.16, "lunge": 0.85, "strafe": 0.72, "z": 0.04, "tiltRad": 0.22, "yawOffsetRad": -0.32, "ease": "inExpo" },
+      { "t": 0.50, "lunge": 0.92, "strafe": 0.65, "z": 0.0, "tiltRad": 0.00, "yawOffsetRad": -0.18, "ease": "outQuad" }
+    ],
+    "sockets": {
+      "weapon_main": [
+        { "t": 0.00, "pos": [-0.32, 0.44, 0.12], "rotRad": [0.35, -1.45, -0.55], "ease": "outQuad" },
+        { "t": 0.16, "pos": [0.34, 0.86, 0.66], "rotRad": [-0.28, 0.72, 0.45], "ease": "inExpo" },
+        { "t": 0.27, "pos": [0.46, 1.05, 0.48], "rotRad": [-0.42, 1.15, 0.52], "ease": "outExpo" },
+        { "t": 0.50, "pos": [0.34, 0.72, 0.30], "rotRad": [0.02, 0.20, 0.00], "ease": "outQuad" }
+      ],
+      "sheath": [
+        { "t": 0.00, "pos": [-0.36, 0.52, 0.04], "rotRad": [0.16, -0.55, 0.0], "ease": "outQuad" },
+        { "t": 0.16, "pos": [-0.48, 0.58, -0.26], "rotRad": [0.22, -0.95, 0.0], "ease": "outExpo" },
+        { "t": 0.50, "pos": [-0.36, 0.56, 0.06], "rotRad": [0.10, -0.35, 0.0], "ease": "outQuad" }
+      ]
+    }
+  },
+  "hitWindows": [
+    {
+      "id": "frost_crescent",
+      "tStart": 0.15,
+      "tEnd": 0.26,
+      "geometry": {
+        "shape": "annular_sector",
+        "frame": "actor_facing",
+        "minReach": 0.40,
+        "maxReach": 2.15,
+        "arcStartRad": -1.15,
+        "arcEndRad": 0.88,
+        "verticalPlane": "mid",
+        "checkWallClank": true
+      },
+      "sweetSpot": { "idealMin": 0.95, "idealMax": 2.08, "sweetBonus": 1.18, "innerEfficiency": 0.80 },
+      "math": {
+        "domainLayer": "momentum",
+        "dynamics": { "impulse": 0.92, "penetration": 1.14, "initiative": 1.28, "guardBreakBias": 0.92 },
+        "shaping": { "balanceDelta": -0.22, "forceRetreat": 0.45, "pushAngleRad": -0.35, "guardDisrupt": 0.28 },
+        "sensitivity": {
+          "balanceDeficit": 0.95,
+          "freedomDeficit": 0.85,
+          "guardExposure": 1.32,
+          "recoveryWindow": 1.00,
+          "prepAbsence": 0.65,
+          "cognitiveDisrupt": 0.72
+        },
+        "prepOps": { "consumes": ["counter_tempo"] }
+      }
+    }
+  ],
+  "vfxCues": [
+    {
+      "id": "frost_ribbon",
+      "cue": "slash_primary",
+      "fallbackVfxId": "vfx_slash_silver",
+      "tStart": 0.13,
+      "tEnd": 0.30,
+      "socket": "blade_base",
+      "secondarySocket": "blade_tip",
+      "intensity": 1.25
+    }
+  ],
+  "echoSpec": {
+    "snapshotAt": 0.20,
+    "cue": "slash_primary",
+    "glowColorHex": "#9BE7FF",
+    "stackOffsetAngleRad": -0.35,
+    "stackOffsetStep": 0.12,
+    "convergenceScale": 1.35
+  }
+}

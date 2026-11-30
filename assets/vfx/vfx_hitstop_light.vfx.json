@@ -1,0 +1,24 @@
+{
+  "protocolVersion": "0.2-draft",
+  "id": "vfx_hitstop_light",
+  "displayName": "轻击顿帧反馈",
+  "tags": ["camera", "hitstop", "light"],
+  "description": "轻量命中/鞘击的顿帧与镜头微震反馈层。",
+  "palette": {
+    "shadowHex": "#121724",
+    "rimHex": "#94A3B8",
+    "coreHex": "#E2E8F0",
+    "edgeHex": "#FFFFFF"
+  },
+  "layers": [
+    {
+      "id": "cam_light",
+      "kind": "camera_cue",
+      "params": {
+        "hitstopMs": 45,
+        "shakeAmp": 0.12,
+        "fadeCurve": "spike"
+      }
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "protocolVersion": "0.2-draft",
+  "id": "vfx_slash_silver",
+  "displayName": "寒银弯月刀光",
+  "tags": ["slash", "ribbon", "silver", "ice", "blade"],
+  "description": "冷冽寒银四色阶硬边 3渲2 弯月刀光，附带墨黑破风压痕线与冰青切风菱形火花。",
+  "palette": {
+    "shadowHex": "#3D5C8A",
+    "rimHex": "#2EA8F5",
+    "coreHex": "#A8EDFF",
+    "edgeHex": "#FAFCFF",
+    "inkHex": "#121724",
+    "sparkAHex": "#F5FCFF",
+    "sparkBHex": "#59D6FF"
+  },
+  "echoTintHex": "#9BE7FF",
+  "layers": [
+    {
+      "id": "silver_ribbon",
+      "kind": "cel_ribbon",
+      "delayNorm": 0.0,
+      "durationNorm": 1.0,
+      "blend": "normal",
+      "params": {
+        "power": 1.08,
+        "inkLine": true,
+        "sparkDensity": 1.0,
+        "sampleCount": 52,
+        "opacity": 0.96
+      }
+    }
+  ]
+}

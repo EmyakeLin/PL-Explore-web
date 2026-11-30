@@ -1,0 +1,51 @@
+{
+  "protocolVersion": "0.2-draft",
+  "id": "katana_spring_sheath",
+  "displayName": "机关鞘弹射刀",
+  "tags": ["blade", "sheathable", "spring_eject", "fast_draw"],
+  "physics": {
+    "mass": 1.35,
+    "inertia": 1.15,
+    "requiredStrength": 10,
+    "basePenetration": 1.05,
+    "baseGuardArcHalfRad": 0.88,
+    "defaultSweetSpot": {
+      "idealMin": 0.95,
+      "idealMax": 2.05,
+      "sweetBonus": 1.18,
+      "innerEfficiency": 0.65
+    }
+  },
+  "sockets": [
+    {
+      "name": "blade_base",
+      "parent": "weapon_main",
+      "localOffset": [0.0, 0.0, 0.18],
+      "description": "刀刃根部（丝带刀光内缘挂点）"
+    },
+    {
+      "name": "blade_tip",
+      "parent": "weapon_main",
+      "localOffset": [0.0, 0.0, 1.25],
+      "description": "刀尖端点（丝带刀光外缘与甜点区标尺）"
+    },
+    {
+      "name": "sheath",
+      "parent": "body",
+      "localOffset": [-0.32, 0.36, 0.05],
+      "description": "腰际机关刀鞘（蓄压弹射独立部件）"
+    }
+  ],
+  "initialBlackboard": {
+    "sheathed": true,
+    "sheathPressure": 1.0
+  },
+  "vfxBindings": {
+    "slash_primary": "vfx_slash_amber",
+    "slash_offhand": "vfx_slash_gold",
+    "impact_hit": "vfx_hit_spark_amber",
+    "charge_glint": "vfx_charge_glint",
+    "hitstop_heavy": "vfx_hitstop_heavy"
+  },
+  "actionIds": ["katana_iaido_eject"]
+}

@@ -1,0 +1,53 @@
+{
+  "protocolVersion": "0.2-draft",
+  "id": "vfx_muzzle_flash",
+  "displayName": "战术枪口双层焰锥",
+  "tags": ["muzzle", "ranged", "cone", "fire"],
+  "description": "热兵器开火复合特效：双层硬边枪口焰锥 + 膛口星芒闪核 + 少量前溅火星。",
+  "palette": {
+    "shadowHex": "#522814",
+    "rimHex": "#FF7A1A",
+    "coreHex": "#FFD57E",
+    "edgeHex": "#FFFDF2",
+    "sparkAHex": "#FFFDF2",
+    "sparkBHex": "#FF9E29"
+  },
+  "layers": [
+    {
+      "id": "muzzle_cone_flame",
+      "kind": "cel_cone",
+      "delayNorm": 0.0,
+      "durationNorm": 0.85,
+      "blend": "additive",
+      "align": "socket_forward",
+      "params": {
+        "length": 0.68,
+        "radius": 0.16,
+        "opacity": 0.96
+      }
+    },
+    {
+      "id": "muzzle_glint",
+      "kind": "cel_glint",
+      "delayNorm": 0.0,
+      "durationNorm": 0.45,
+      "params": {
+        "power": 1.25,
+        "scale": 0.85,
+        "fadeCurve": "spike"
+      }
+    },
+    {
+      "id": "muzzle_sparks",
+      "kind": "cel_burst",
+      "delayNorm": 0.05,
+      "durationNorm": 0.95,
+      "params": {
+        "particleCount": 7,
+        "scale": 0.62,
+        "seed": 11,
+        "opacity": 0.9
+      }
+    }
+  ]
+}

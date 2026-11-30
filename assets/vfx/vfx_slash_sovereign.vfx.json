@@ -1,0 +1,33 @@
+{
+  "protocolVersion": "0.2-draft",
+  "id": "vfx_slash_sovereign",
+  "displayName": "苍穹星辉重劈",
+  "tags": ["slash", "ribbon", "heavy", "gold", "plunge"],
+  "description": "高张力苍金白重劈刀光，适用于踏跃断岳与双手重武器纵劈。",
+  "palette": {
+    "shadowHex": "#384770",
+    "rimHex": "#F28C24",
+    "coreHex": "#FFDB6B",
+    "edgeHex": "#FFFCF0",
+    "inkHex": "#121724",
+    "sparkAHex": "#FFF5C2",
+    "sparkBHex": "#8CE0FF"
+  },
+  "echoTintHex": "#FFD479",
+  "layers": [
+    {
+      "id": "sovereign_ribbon",
+      "kind": "cel_ribbon",
+      "delayNorm": 0.0,
+      "durationNorm": 1.0,
+      "blend": "normal",
+      "params": {
+        "power": 1.32,
+        "inkLine": true,
+        "sparkDensity": 1.4,
+        "sampleCount": 56,
+        "opacity": 0.98
+      }
+    }
+  ]
+}

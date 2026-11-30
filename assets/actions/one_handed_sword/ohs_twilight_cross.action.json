@@ -1,0 +1,158 @@
+{
+  "protocolVersion": "0.2-draft",
+  "id": "ohs_twilight_cross",
+  "displayName": "双星·剑鞘绞杀",
+  "meta": {
+    "sourceType": "weapon",
+    "weaponTags": ["blade", "one_handed", "sheathable"],
+    "intentTags": ["press_center", "break_balance", "combo_compress"],
+    "cooldown": 0.55,
+    "description": "单手剑带鞘核心双段连技：左手剑鞘斜挑撬开防线，紧接右手直剑反角交叉劈斩，空中交织金银十字刀光，极度压缩同点复位窗口。"
+  },
+  "rules": {
+    "requires": [
+      { "op": "has_socket", "key": "sheath" },
+      { "op": "state_eq", "key": "sheathed", "value": false }
+    ],
+    "costs": { "spirit": 0, "stamina": 19 },
+    "timedEffects": [],
+    "hookedEffects": [
+      {
+        "hook": "on_clash_win",
+        "effect": {
+          "op": "grant_prep",
+          "prep": { "id": "cross_tempo", "label": "双星交势", "duration": 2.4, "potency": 0.50 }
+        }
+      }
+    ]
+  },
+  "timeline": {
+    "phases": { "startup": 0.17, "active": 0.20, "recovery": 0.31 },
+    "windows": [
+      { "id": "cross_cancel", "kind": "cancelable", "tStart": 0.50, "tEnd": 0.68, "allowTags": ["blade", "one_handed", "evade"] }
+    ]
+  },
+  "motionTracks": {
+    "body": [
+      { "t": 0.00, "lunge": 0.00, "strafe": 0.00, "z": 0.0, "tiltRad": -0.08, "yawOffsetRad": -0.18, "ease": "outQuad" },
+      { "t": 0.17, "lunge": 0.55, "strafe": -0.14, "z": 0.0, "tiltRad": 0.16, "yawOffsetRad": 0.24, "ease": "inExpo" },
+      { "t": 0.28, "lunge": 0.92, "strafe": 0.16, "z": 0.04, "tiltRad": 0.26, "yawOffsetRad": -0.28, "ease": "inExpo" },
+      { "t": 0.68, "lunge": 0.85, "strafe": 0.06, "z": 0.0, "tiltRad": 0.00, "yawOffsetRad": 0.00, "ease": "outQuad" }
+    ],
+    "sockets": {
+      "weapon_main": [
+        { "t": 0.00, "pos": [0.42, 0.96, 0.04], "rotRad": [-0.48, 0.95, 0.45], "ease": "outQuad" },
+        { "t": 0.19, "pos": [0.48, 1.12, 0.16], "rotRad": [-0.62, 1.15, 0.55], "ease": "outQuad" },
+        { "t": 0.29, "pos": [-0.18, 0.48, 0.68], "rotRad": [0.32, -1.08, -0.45], "ease": "inExpo" },
+        { "t": 0.68, "pos": [0.34, 0.72, 0.30], "rotRad": [0.02, 0.20, 0.00], "ease": "outQuad" }
+      ],
+      "sheath": [
+        { "t": 0.00, "pos": [-0.44, 0.44, 0.06], "rotRad": [0.36, -1.10, -0.42], "ease": "outQuad" },
+        { "t": 0.17, "pos": [0.16, 1.04, 0.66], "rotRad": [-0.42, 0.88, 0.42], "ease": "inExpo" },
+        { "t": 0.30, "pos": [-0.44, 0.56, -0.18], "rotRad": [0.15, -0.75, 0.00], "ease": "outQuad" },
+        { "t": 0.68, "pos": [-0.36, 0.56, 0.06], "rotRad": [0.10, -0.35, 0.00], "ease": "outQuad" }
+      ]
+    }
+  },
+  "hitWindows": [
+    {
+      "id": "sheath_pry_up",
+      "tStart": 0.16,
+      "tEnd": 0.23,
+      "geometry": {
+        "shape": "annular_sector",
+        "frame": "actor_facing",
+        "minReach": 0.30,
+        "maxReach": 1.75,
+        "arcStartRad": -0.82,
+        "arcEndRad": 0.82,
+        "verticalPlane": "mid",
+        "checkWallClank": false
+      },
+      "sweetSpot": { "idealMin": 0.75, "idealMax": 1.65, "sweetBonus": 1.14, "innerEfficiency": 0.88 },
+      "math": {
+        "domainLayer": "momentum",
+        "dynamics": { "impulse": 1.18, "penetration": 0.58, "initiative": 1.24, "guardBreakBias": 1.32 },
+        "shaping": { "balanceDelta": -0.26, "forceRetreat": 0.32, "pushAngleRad": 0.35, "guardDisrupt": 0.55 },
+        "sensitivity": {
+          "balanceDeficit": 0.75,
+          "freedomDeficit": 0.70,
+          "guardExposure": 0.80,
+          "recoveryWindow": 1.20,
+          "prepAbsence": 0.45,
+          "cognitiveDisrupt": 0.65
+        }
+      }
+    },
+    {
+      "id": "blade_cross_rend",
+      "tStart": 0.27,
+      "tEnd": 0.37,
+      "geometry": {
+        "shape": "annular_sector",
+        "frame": "actor_facing",
+        "minReach": 0.40,
+        "maxReach": 2.20,
+        "arcStartRad": -1.02,
+        "arcEndRad": 0.98,
+        "verticalPlane": "mid",
+        "checkWallClank": true
+      },
+      "sweetSpot": { "idealMin": 1.05, "idealMax": 2.12, "sweetBonus": 1.24, "innerEfficiency": 0.76 },
+      "math": {
+        "domainLayer": "momentum",
+        "dynamics": { "impulse": 1.15, "penetration": 1.32, "initiative": 1.16, "guardBreakBias": 1.10 },
+        "shaping": { "balanceDelta": -0.28, "forceRetreat": 0.58, "pushAngleRad": -0.25, "guardDisrupt": 0.32 },
+        "sensitivity": {
+          "balanceDeficit": 1.18,
+          "freedomDeficit": 0.95,
+          "guardExposure": 1.38,
+          "recoveryWindow": 1.42,
+          "prepAbsence": 0.82,
+          "cognitiveDisrupt": 0.75
+        },
+        "shieldRules": { "overloadMult": 1.16, "armorWearMult": 1.18 }
+      }
+    }
+  ],
+  "vfxCues": [
+    {
+      "id": "sheath_cross_trail",
+      "cue": "slash_offhand",
+      "fallbackVfxId": "vfx_slash_gold",
+      "tStart": 0.14,
+      "tEnd": 0.27,
+      "socket": "sheath",
+      "secondarySocket": "sheath_tip",
+      "intensity": 1.15
+    },
+    {
+      "id": "blade_cross_trail",
+      "cue": "slash_primary",
+      "fallbackVfxId": "vfx_slash_silver",
+      "tStart": 0.25,
+      "tEnd": 0.41,
+      "socket": "blade_base",
+      "secondarySocket": "blade_tip",
+      "intensity": 1.35
+    },
+    {
+      "id": "cross_hitstop",
+      "cue": "hitstop_heavy",
+      "fallbackVfxId": "vfx_hitstop_heavy",
+      "tStart": 0.27,
+      "tEnd": 0.37,
+      "socket": "blade_tip",
+      "triggerHook": "on_hit",
+      "intensity": 0.85
+    }
+  ],
+  "echoSpec": {
+    "snapshotAt": 0.30,
+    "cue": "slash_primary",
+    "glowColorHex": "#A5F3FC",
+    "stackOffsetAngleRad": 0.32,
+    "stackOffsetStep": 0.14,
+    "convergenceScale": 1.48
+  }
+}

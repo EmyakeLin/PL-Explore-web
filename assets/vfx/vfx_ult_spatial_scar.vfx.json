@@ -1,0 +1,30 @@
+{
+  "protocolVersion": "0.2-draft",
+  "id": "vfx_ult_spatial_scar",
+  "displayName": "出鞘闪·裂空直痕",
+  "tags": ["slash", "ult", "spatial", "scar", "katana"],
+  "description": "电青 → 紫跃迁 → 绯红直线刀痕，黑芯锋白极锐撕裂判定线。",
+  "palette": {
+    "shadowHex": "#08080F",
+    "rimHex": "#AD38FF",
+    "coreHex": "#14DCFF",
+    "edgeHex": "#FAFCFF",
+    "inkHex": "#08080F",
+    "sparkAHex": "#1AE0FF",
+    "sparkBHex": "#FF2938"
+  },
+  "echoTintHex": "#FF2938",
+  "layers": [
+    {
+      "id": "ult_scar_burst",
+      "kind": "cel_burst",
+      "delayNorm": 0.0,
+      "durationNorm": 1.0,
+      "blend": "normal",
+      "params": {
+        "particleCount": 32,
+        "opacity": 1.0
+      }
+    }
+  ]
+}

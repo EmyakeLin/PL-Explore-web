@@ -1,0 +1,42 @@
+{
+  "protocolVersion": "0.2-draft",
+  "id": "vfx_thrust_platinum",
+  "displayName": "白金贯日穿心光枪",
+  "tags": ["thrust", "lance", "pierce", "platinum"],
+  "description": "多图层穿刺复合特效：起手枪口星芒闪耀 + 炽白穿心光枪核心 + 冰青外气锥壳 + 双音爆破风金环。",
+  "palette": {
+    "shadowHex": "#334766",
+    "rimHex": "#FFD479",
+    "coreHex": "#7CE8FF",
+    "edgeHex": "#FFFDF2",
+    "sparkAHex": "#FFFFFF",
+    "sparkBHex": "#A5F3FC"
+  },
+  "echoTintHex": "#FFF3B0",
+  "layers": [
+    {
+      "id": "lance_muzzle_glint",
+      "kind": "cel_glint",
+      "delayNorm": 0.0,
+      "durationNorm": 0.35,
+      "params": {
+        "power": 1.3,
+        "scale": 1.1,
+        "fadeCurve": "spike"
+      }
+    },
+    {
+      "id": "lance_core_beam",
+      "kind": "cel_lance",
+      "delayNorm": 0.0,
+      "durationNorm": 1.0,
+      "align": "socket_pair",
+      "params": {
+        "length": 2.45,
+        "ringCount": 2,
+        "scale": 1.0,
+        "opacity": 0.96
+      }
+    }
+  ]
+}

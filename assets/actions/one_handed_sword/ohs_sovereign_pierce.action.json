@@ -1,0 +1,119 @@
+{
+  "protocolVersion": "0.2-draft",
+  "id": "ohs_sovereign_pierce",
+  "displayName": "贯日·归鞘决刺",
+  "meta": {
+    "sourceType": "weapon",
+    "weaponTags": ["blade", "one_handed", "sheathable"],
+    "intentTags": ["finisher", "press_center"],
+    "cooldown": 0.75,
+    "description": "单手剑谷底终结技：左手黑铁剑鞘平端身前作导轨定准，剑刃借鞘口稳固笔直贯刺而出；极窄判定绝对免疫窄墙弹刀，吃满全部旧招势能。"
+  },
+  "rules": {
+    "requires": [{ "op": "has_socket", "key": "sheath" }],
+    "costs": { "spirit": 0, "stamina": 20, "consumePreps": ["counter_tempo"] },
+    "timedEffects": [
+      { "t": 0.10, "effect": { "op": "set_state", "key": "sheathed", "value": false } }
+    ],
+    "hookedEffects": []
+  },
+  "timeline": {
+    "phases": { "startup": 0.22, "active": 0.11, "recovery": 0.34 },
+    "windows": [
+      { "id": "pierce_cancel", "kind": "cancelable", "tStart": 0.52, "tEnd": 0.67, "allowTags": ["evade"] }
+    ]
+  },
+  "motionTracks": {
+    "body": [
+      { "t": 0.00, "lunge": -0.18, "strafe": 0.0, "z": 0.0, "tiltRad": -0.16, "yawOffsetRad": 0.0, "ease": "outQuad" },
+      { "t": 0.16, "lunge": -0.12, "strafe": 0.0, "z": 0.0, "tiltRad": 0.10, "yawOffsetRad": 0.0, "ease": "inQuad" },
+      { "t": 0.24, "lunge": 1.65, "strafe": 0.0, "z": 0.04, "tiltRad": 0.34, "yawOffsetRad": 0.0, "ease": "inExpo" },
+      { "t": 0.67, "lunge": 1.50, "strafe": 0.0, "z": 0.0, "tiltRad": 0.00, "yawOffsetRad": 0.0, "ease": "outQuad" }
+    ],
+    "sockets": {
+      "weapon_main": [
+        { "t": 0.00, "pos": [0.06, 0.78, -0.35], "rotRad": [0.00, 0.00, 0.00], "ease": "outQuad" },
+        { "t": 0.16, "pos": [0.04, 0.78, -0.22], "rotRad": [0.00, 0.00, 0.00], "ease": "inQuad" },
+        { "t": 0.24, "pos": [0.02, 0.78, 1.15], "rotRad": [0.00, 0.00, 0.78], "ease": "inExpo" },
+        { "t": 0.67, "pos": [0.34, 0.72, 0.30], "rotRad": [0.02, 0.20, 0.00], "ease": "outQuad" }
+      ],
+      "sheath": [
+        { "t": 0.00, "pos": [-0.08, 0.76, -0.05], "rotRad": [0.00, 0.00, 0.00], "ease": "outQuad" },
+        { "t": 0.24, "pos": [-0.26, 0.72, 0.08], "rotRad": [0.06, -0.25, 0.00], "ease": "outExpo" },
+        { "t": 0.67, "pos": [-0.36, 0.56, 0.06], "rotRad": [0.10, -0.35, 0.00], "ease": "outQuad" }
+      ]
+    }
+  },
+  "hitWindows": [
+    {
+      "id": "sovereign_rail_thrust",
+      "tStart": 0.21,
+      "tEnd": 0.32,
+      "geometry": {
+        "shape": "capsule_sweep",
+        "frame": "actor_facing",
+        "minReach": 0.30,
+        "maxReach": 2.75,
+        "width": 0.34,
+        "verticalPlane": "mid",
+        "checkWallClank": false
+      },
+      "sweetSpot": { "idealMin": 1.35, "idealMax": 2.68, "sweetBonus": 1.28, "innerEfficiency": 0.62 },
+      "math": {
+        "domainLayer": "momentum",
+        "dynamics": { "impulse": 1.22, "penetration": 1.56, "initiative": 1.32, "guardBreakBias": 1.12 },
+        "shaping": { "balanceDelta": -0.26, "forceRetreat": 0.55, "pushAngleRad": 0.0, "guardDisrupt": 0.35 },
+        "sensitivity": {
+          "balanceDeficit": 1.35,
+          "freedomDeficit": 1.25,
+          "guardExposure": 1.42,
+          "recoveryWindow": 1.28,
+          "prepAbsence": 1.10,
+          "cognitiveDisrupt": 0.95
+        },
+        "shieldRules": { "overloadMult": 1.10, "bruteBypassBonus": 0.12, "armorWearMult": 1.25 },
+        "prepOps": { "consumes": ["counter_tempo", "cross_tempo"] }
+      }
+    }
+  ],
+  "vfxCues": [
+    {
+      "id": "rail_charge_glint",
+      "cue": "charge_glint",
+      "fallbackVfxId": "vfx_charge_glint",
+      "tStart": 0.10,
+      "tEnd": 0.21,
+      "socket": "sheath",
+      "intensity": 1.15
+    },
+    {
+      "id": "sovereign_lance",
+      "cue": "thrust_pierce",
+      "fallbackVfxId": "vfx_thrust_platinum",
+      "tStart": 0.21,
+      "tEnd": 0.36,
+      "socket": "blade_base",
+      "secondarySocket": "blade_tip",
+      "frame": "actor_facing",
+      "intensity": 1.4
+    },
+    {
+      "id": "pierce_hitstop",
+      "cue": "hitstop_heavy",
+      "fallbackVfxId": "vfx_hitstop_heavy",
+      "tStart": 0.21,
+      "tEnd": 0.32,
+      "socket": "blade_tip",
+      "triggerHook": "on_hit",
+      "intensity": 1.1
+    }
+  ],
+  "echoSpec": {
+    "snapshotAt": 0.25,
+    "cue": "thrust_pierce",
+    "glowColorHex": "#FFF3B0",
+    "stackOffsetAngleRad": 0.0,
+    "stackOffsetStep": 0.10,
+    "convergenceScale": 1.65
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "protocolVersion": "0.2-draft",
+  "id": "vfx_slash_gold",
+  "displayName": "鎏金琥珀鞘弧",
+  "tags": ["slash", "ribbon", "gold", "sheath", "blunt"],
+  "description": "厚重鎏金琥珀四色阶弯月弧光，用于剑鞘横撞、破盾撩挑等副手/钝击挥击。",
+  "palette": {
+    "shadowHex": "#473829",
+    "rimHex": "#EB701A",
+    "coreHex": "#FFC747",
+    "edgeHex": "#FFFAE0",
+    "inkHex": "#161210",
+    "sparkAHex": "#FFF0AD",
+    "sparkBHex": "#FF8F24"
+  },
+  "echoTintHex": "#F5B942",
+  "layers": [
+    {
+      "id": "gold_ribbon",
+      "kind": "cel_ribbon",
+      "delayNorm": 0.0,
+      "durationNorm": 1.0,
+      "blend": "normal",
+      "params": {
+        "styleMode": "blunt_smash",
+        "power": 1.12,
+        "inkLine": true,
+        "sparkDensity": 0.9,
+        "sampleCount": 48,
+        "opacity": 1.0
+      }
+    }
+  ]
+}

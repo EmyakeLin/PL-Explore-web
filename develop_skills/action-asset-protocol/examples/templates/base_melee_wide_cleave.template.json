@@ -1,0 +1,60 @@
+{
+  "protocolVersion": "0.2-draft",
+  "id": "base_melee_wide_cleave",
+  "displayName": "通用近战宽弧横斩模板",
+  "meta": {
+    "sourceType": "weapon",
+    "weaponTags": ["blade"],
+    "intentTags": ["force_retreat", "break_balance"],
+    "cooldown": 0.0,
+    "description": "近战宽弧挥砍基类模板：提供默认时间窗、基础残影规格与通用特效骨架。"
+  },
+  "rules": {
+    "requires": [],
+    "costs": {
+      "spirit": 0,
+      "stamina": 12
+    },
+    "timedEffects": [],
+    "hookedEffects": []
+  },
+  "timeline": {
+    "phases": {
+      "startup": 0.24,
+      "active": 0.12,
+      "recovery": 0.30
+    },
+    "windows": [
+      {
+        "id": "late_cancel",
+        "kind": "cancelable",
+        "tStart": 0.50,
+        "tEnd": 0.66
+      }
+    ]
+  },
+  "motionTracks": {
+    "body": [
+      { "t": 0.00, "lunge": 0.0, "strafe": 0.0, "z": 0.0, "tiltRad": -0.10, "ease": "outQuad" },
+      { "t": 0.24, "lunge": 0.5, "strafe": 0.0, "z": 0.0, "tiltRad": 0.22, "ease": "inExpo" },
+      { "t": 0.66, "lunge": 0.6, "strafe": 0.0, "z": 0.0, "tiltRad": 0.00, "ease": "outQuad" }
+    ],
+    "sockets": {
+      "weapon_main": [
+        { "t": 0.00, "pos": [0.35, 0.45, 0.10], "rotRad": [0.0, -1.60, 0.15], "ease": "outQuad" },
+        { "t": 0.24, "pos": [0.25, 0.45, 0.55], "rotRad": [0.0, 1.35, 0.00], "ease": "inExpo" },
+        { "t": 0.66, "pos": [0.20, 0.40, 0.25], "rotRad": [0.0, 0.25, 0.00], "ease": "outQuad" }
+      ]
+    }
+  },
+  "hitWindows": [],
+  "vfxCues": [],
+  "echoSpec": {
+    "snapshotAt": 0.28,
+    "cue": "slash_primary",
+    "glowColorHex": "#7CE8FF",
+    "stackOffsetAngleRad": 0.28,
+    "stackOffsetStep": 0.12,
+    "convergenceScale": 1.35
+  }
+}
