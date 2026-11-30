@@ -137,6 +137,7 @@ interface BufferedAction {
   expiresAt?: number;
   readyAt?: number;
   aim?: FighterInput;
+  targetId?: string;
 }
 
 interface FighterRuntime {
@@ -350,6 +351,15 @@ interface Strike {
 
 // Root travel is sampled on the same animation clock for both live and speculative contacts.
 const rootOffsets = new WeakMap<CombatMoveDef, Float64Array>();
+function windupBoundary(move: CombatMoveDef): number {
+  const first = move.kinematic.slashWindows[0];
+  return first ? first.start + first.tWind : move.startupSec * 0.72;
+}
+
+function projectileSpec(move: CombatMoveDef, hw?: HitWindowSpec): ProjectileSpawnSpec {
+  return hw?.spawnProjectiles ?? move.projectile ?? { speed: 18, maxRange: Math.max(4, move.reach), radius: 0.24 };
+}
+
 function rootOffset(move: CombatMoveDef, time: number): number {
   let table = rootOffsets.get(move);
   if (!table) {
@@ -393,6 +403,8 @@ export class ArenaWorld {
   private readonly reviewAt = new Map<number, number>();
   private echoJobs: Generator<void, void>[] = [];
   private projectileOrigin?: number;
+  /** Only installed on a first-action rollout. A block or dodge still establishes contact. */
+  private contactProbe?: { actor: string; target: string; move: CombatMoveDef; start?: number; touched?: boolean };
   private starts: { actor: FighterRuntime; move: CombatMoveDef; x: number; z: number; yaw: number }[] = [];
 
   private worldTime = 0;
@@ -1082,7 +1094,66 @@ export class ArenaWorld {
       preparationMult: 1 + consumed.reduce((sum, p) => sum + p.potency, 0) };
   }
 
+  private moveForChoice(f: FighterRuntime, choice: Choice): CombatMoveDef | undefined {
+    switch (choice) {
+      case 'lightPressed': return f.kit.resolveLightMove?.(f.comboIndex, f.weaponState).move ??
+        f.kit.lightCombo[f.comboIndex % f.kit.lightCombo.length];
+      case 'specialPressed': return f.kit.resolveSpecialMove(f.weaponState, f.comboStep);
+      case 'skillPressed': return f.kit.resolveSkillMove(f.weaponState);
+      case 'ultimatePressed': return f.kit.resolveUltimateMove(f.weaponState);
+    }
+  }
+
+  /** Aim at the target's expected position during an authored contact window. */
+  private attackAim(f: FighterRuntime, enemy: FighterRuntime, move: CombatMoveDef): number | undefined {
+    const dx = enemy.x - f.x, dz = enemy.z - f.z;
+    if (this.terrain && !this.terrain.lineOpen(f.x, f.z, enemy.x, enemy.z)) return;
+    for (const hw of move.kinematic.hitWindows) {
+      const { tStart, tEnd } = resolveEffectiveHitWindowSpan(move.kinematic, hw);
+      const shot = hw.spawnProjectiles ?? (move.delivery === 'projectile' ? projectileSpec(move, hw) : undefined);
+      // Each projectile is emitted once when its window opens; a melee volume persists.
+      const samples = shot ? [tStart] : [tStart, (tStart + tEnd) / 2, tEnd];
+      for (const t of samples) {
+        const wind = f.config.controllerKind === 'player' ? t : t + Math.min(t, windupBoundary(move)) * (1 / 0.72 - 1);
+        const travel = (rootOffset(move, Math.min(t, move.lungeEndAt)) - rootOffset(move, 0)) * move.lungeScale;
+        const flight = shot ? Math.max(0, Math.hypot(dx, dz) - travel - (shot.spawnForward ?? 0.85) - 0.16) / Math.max(1.5, shot.speed) : 0;
+        // Locomotion persists; hit recoil and residual velocity decay in the combat kernel.
+        const seconds = wind + flight;
+        const drift = enemy.state === 'move' || enemy.state === 'guard' ? seconds : (1 - Math.exp(-10 * seconds)) / 10;
+        const projected = this.bound(enemy.x + enemy.vx * drift, enemy.z + enemy.vz * drift, enemy.stats.radius);
+        const x = projected.x - f.x, z = projected.z - f.z, distance = Math.hypot(x, z);
+        const yaw = Math.atan2(x, z);
+        const step = Math.min(travel, Math.max(0, distance - f.stats.radius - enemy.stats.radius - 0.08));
+        const origin = { x: f.x + Math.sin(yaw) * step, z: f.z + Math.cos(yaw) * step, yaw };
+        if (this.terrain && !this.terrain.lineOpen(f.x, f.z, projected.x, projected.z)) continue;
+        if (shot) {
+          const along = distance - step - (shot.spawnForward ?? 0.85) - 0.16;
+          const speed = Math.max(1.5, shot.speed);
+          const lifetime = shot.lifetimeSec ?? shot.maxRange / speed;
+          const radius = enemy.stats.radius + shot.radius + 0.12;
+          if (along < -radius || along > speed * lifetime + radius) continue;
+          if ((shot.spawnHeight ?? 1.08) - 0.5 * (shot.gravity ?? 0) * (Math.max(0, along) / speed) ** 2 <= 0.05) continue;
+          // Orient an actual pellet in a spread towards the target.
+          const angles = shot.fanAnglesRad;
+          const fan = angles?.length ? angles.reduce((a, b) => Math.abs(a) <= Math.abs(b) ? a : b) : 0;
+          return yaw - fan;
+        }
+        if (this.testHitWindow(origin, { x: projected.x, z: projected.z, stats: enemy.stats }, hw).hit) return yaw;
+      }
+    }
+  }
+
   private directedIntent(choice: Choice, f: FighterRuntime, enemy: FighterRuntime, first: boolean) {
+    const move = this.moveForChoice(f, choice);
+    if (move?.kinematic.hitWindows.length && (first || !f.activeMove)) {
+      const yaw = this.attackAim(f, enemy, move);
+      if (yaw !== undefined) {
+        const command = intent(choice, Math.sin(yaw), Math.cos(yaw), first);
+        command.targetId = enemy.config.id;
+        return command;
+      }
+      choice = Math.hypot(enemy.x - f.x, enemy.z - f.z) < move.minReach ? 'retreat' : 'approach';
+    }
     const p = choice === 'approach' && this.terrain ? this.terrain.nextStep(f.x,f.z,enemy.x,enemy.z) : enemy;
     return intent(choice, p.x - f.x, p.z - f.z, first);
   }
@@ -1090,6 +1161,14 @@ export class ArenaWorld {
   private enemies(f: FighterRuntime): FighterRuntime[] {
     return this.fighters.filter(e => e.config.team !== f.config.team && e.state !== 'dead')
       .sort((a, b) => Math.hypot(a.x - f.x, a.z - f.z) - Math.hypot(b.x - f.x, b.z - f.z));
+  }
+
+  /** Expedition controllers schedule their own skills, then check range with the shared combat model. */
+  aimNpcAttack(actorId: string, targetId: string, choice: 'lightPressed' | 'skillPressed' | 'ultimatePressed'): FighterInput {
+    const actor = this.fighters.find(f => f.config.id === actorId);
+    const target = this.fighters.find(f => f.config.id === targetId);
+    if (!actor || !target || target.state === 'dead' || target.config.team === actor.config.team) return rest(actor?.yaw ?? 0);
+    return this.directedIntent(choice, actor, target, true);
   }
 
   private resolveEchoes(): void {
@@ -1235,6 +1314,7 @@ export class ArenaWorld {
     return [0.25, 0.75].map(quantile => view.fighters.map((other, j) => {
       const counts = [new Map<Choice, number>(), new Map<Choice, number>()];
       for (const group of counts) {
+        group.set('wait', 1);
         group.set('lightPressed', 1);
         group.set('specialPressed', 1);
       }
@@ -1251,7 +1331,6 @@ export class ArenaWorld {
         if (tag === previous) continue;
         previous = tag;
         const choice = this.visibleChoice(actor);
-        if (choice === 'wait' || choice === 'approach') continue;
         const together = world.fighters.some(f => f !== actor && f.config.team === actor.config.team && f.state === 'attack');
         const group = counts[Number(together)]!;
         group.set(choice, (group.get(choice) ?? 0) + 1);
@@ -1277,12 +1356,7 @@ export class ArenaWorld {
     }
     if (!enemy) return rest(f.yaw);
     const paired = this.fighters.some(g => g !== f && g.config.team === f.config.team && g.state === 'attack');
-    let choice = replies[Number(paired)]!;
-    const move = choice === 'specialPressed' ? f.kit.resolveSpecialMove(f.weaponState, f.comboStep)
-      : choice === 'skillPressed' ? f.kit.resolveSkillMove(f.weaponState)
-      : choice === 'ultimatePressed' ? f.kit.resolveUltimateMove(f.weaponState)
-      : f.kit.lightCombo[f.comboIndex % f.kit.lightCombo.length]!;
-    if (closest > (move.reach + f.stats.radius) ** 2) choice = 'approach';
+    const choice = replies[Number(paired)]!;
     const command = this.directedIntent(choice,f,enemy,!f.activeMove && !f.buffered);
     command.instinct = true;
     return command;
@@ -1367,6 +1441,8 @@ export class ArenaWorld {
     for (const target of aims.slice(0, 1 + Math.floor(self.stats.attributes.intelligence / 14))) {
       const ti = view.fighters.indexOf(target);
       for (const choice of choices) {
+        const candidate = this.moveForChoice(self, choice);
+        if (candidate?.kinematic.hitWindows.length && view.attackAim(self, target, candidate) === undefined) continue;
         const run = (delay: number): number => {
           let total = 0;
           const values: number[] = [];
@@ -1374,6 +1450,7 @@ export class ArenaWorld {
           for (const replies of beliefs) {
             const w = view.fork();
             let dispatched = false;
+            let approachTime = 0;
             let issuedFrame = -1, effectTime: number | null = null;
             for (let elapsed = 0; elapsed < horizon; elapsed += 0.05) {
               const commands = w.fighters.map((g, j) => {
@@ -1384,19 +1461,23 @@ export class ArenaWorld {
                 }
                 const e = w.fighters[ti]!;
                 const cmd = this.directedIntent(choice,g,e,!dispatched);
-                if (!dispatched) issuedFrame = w.frameNo + 1;
+                if (!dispatched) {
+                  issuedFrame = w.frameNo + 1;
+                  if (candidate?.kinematic.hitWindows.length) w.contactProbe = { actor: g.config.id, target: e.config.id, move: candidate };
+                }
                 dispatched = true;
                 cmd.instinct = issuedFrame !== w.frameNo + 1;
                 return cmd;
               });
               w.advanceCombat(commands, 0.05);
+              const actor = w.fighters[index]!, opponent = w.fighters[ti]!;
+              const gap = Math.hypot(actor.x - opponent.x, actor.z - opponent.z) - actor.kit.lightCombo[0]!.reach;
+              approachTime += 0.05 * Math.max(0, gap) / actor.stats.moveSpeed;
               if (!dispatched || effectTime !== null) continue;
               const g = w.fighters[index]!;
               const cmd = commands[index]!;
-              // Effect here means an authored action window became active. Landing a hit additionally needs geometry.
               const moving = ['left','right','approach','retreat'].includes(choice) && g.state === 'move';
-              const attacking = g.startFrame >= issuedFrame && g.startFrame > self.startFrame && g.activeMove &&
-                choice === g.activeMove.slot + 'Pressed' && w.getActiveHitWindows(g).length > 0;
+              const attacking = w.contactProbe?.touched;
               const utility = (choice === 'weaponSwitchPressed' || choice === 'weaponReloadPressed') &&
                 Object.keys(g.weaponState).some(key => g.weaponState[key] !== self.weaponState[key]);
               if (dispatched && effectTime === null && (moving || attacking || utility ||
@@ -1404,9 +1485,9 @@ export class ArenaWorld {
                 (choice === 'wait' && !g.activeMove && !cmd.guardHeld))) effectTime = elapsed + 0.05;
 
             }
-            const end = w.fighters[index]!, e = w.fighters[ti]!;
-            const distance = Math.hypot(end.x - e.x, end.z - e.z);
-            const value = w.teamValue(self.config.team) - 0.0001 * Math.max(0, distance - self.kit.lightCombo[0]!.reach);
+            const contact = w.contactProbe?.touched ? 1 - clamp01((effectTime ?? horizon) / horizon) : 0;
+            // Prefer earlier contact and less time outside striking distance when outcomes are similar.
+            const value = w.teamValue(self.config.team) + 0.01 * contact - 0.012 * approachTime / horizon;
             total += value;
             values.push(value);
             if (effectTime !== null) responses.push(effectTime);
@@ -1511,6 +1592,8 @@ export class ArenaWorld {
       const enemy = this.fighters.find(e => e.config.id === f.choiceTarget);
       if (!enemy || enemy.state === 'dead') return cmd;
       const auto = this.directedIntent(f.choice,f,enemy,decide);
+      if (auto.targetId && cmd.hasAim && this.bulletTimeActive &&
+          Math.abs(normalizeAngle(cmd.aimYaw - auto.aimYaw)) > Math.atan2(enemy.stats.radius, Math.hypot(enemy.x - f.x, enemy.z - f.z))) return cmd;
       return { ...auto, instinct: true, bulletTimeToggle: cmd.bulletTimeToggle,
         aimYaw: cmd.hasAim && this.bulletTimeActive ? cmd.aimYaw : auto.aimYaw };
     });
@@ -1955,12 +2038,8 @@ export class ArenaWorld {
     if (f.state === 'attack' && f.activeMove) {
       const move = f.activeMove;
       f.moveTimePrev = f.moveTime;
-      const firstSlash = move.kinematic.slashWindows[0];
-      const windupBoundary = firstSlash
-        ? firstSlash.start + firstSlash.tWind
-        : move.startupSec * 0.72;
       // 非玩家角色在前摇起手式阶段微幅拉长读招窗口（0.72×），进入挥砍/突刺帧后恢复 1.0× 锐利爆发
-      const moveDt = f.config.controllerKind !== 'player' && f.moveTime < windupBoundary ? dt * 0.72 : dt;
+      const moveDt = f.config.controllerKind !== 'player' && f.moveTime < windupBoundary(move) ? dt * 0.72 : dt;
       f.moveTime = Math.min(move.kinematic.dur, f.moveTime + moveDt);
 
       // 持续记录招式收招复位窗口（供通道③同点节奏压缩评估）
@@ -1968,7 +2047,7 @@ export class ArenaWorld {
         f.recoveryRemaining = Math.max(0, move.kinematic.dur - f.moveTime);
       }
 
-      if (f.moveTime < move.startupSec * 0.65 && inp.hasAim) {
+      if (f.moveTime < move.startupSec * 0.65 && inp.hasAim && (!inp.instinct || this.bulletTimeActive)) {
         const turnDt = f.config.controllerKind === 'player' ? rawDt : dt;
         f.yaw = approachAngle(f.yaw, inp.aimYaw, 18.0 * turnDt);
       }
@@ -2135,6 +2214,7 @@ export class ArenaWorld {
     } else if (inp.weaponSwitchPressed) {
       f.buffered = { kind: 'utility_switch', ttl: 0.26 };
     } else return;
+    f.buffered.targetId = inp.targetId;
     if (!inp.instinct) {
       f.buffered.manual = true;
       f.buffered.expiresAt = inp.validUntil;
@@ -2311,12 +2391,20 @@ export class ArenaWorld {
   }
 
   private tryStartMove(f: FighterRuntime, move: CombatMoveDef, inp: FighterInput, defense?: 'clash' | 'followup'): boolean {
+    if (!defense && f.buffered?.targetId && move.kinematic.hitWindows.length) {
+      const target = this.fighters.find(e => e.config.id === f.buffered!.targetId && e.state !== 'dead');
+      const yaw = target && this.attackAim(f, target, move);
+      if (yaw === undefined) { f.buffered = null; return false; }
+      inp = { ...inp, hasAim: true, aimYaw: yaw };
+    }
     if (!defense && ((f.cooldownOnEnd?.slot === move.slot && f.cooldownOnEnd.seconds > 0) ||
       (move.slot === 'special' && f.specialCd > 0) || (move.slot === 'skill' && f.skillCd > 0) ||
       (move.slot === 'ultimate' && f.ultimateEnergy < 100))) return false;
     const suppressed = this.suppressed.has(this.frameNo + '|' + f.config.id + '|' + move.id);
     if (suppressed) { f.buffered = null; return false; }
     f.startFrame = this.frameNo;
+    const probe = this.contactProbe;
+    if (probe && probe.start === undefined && probe.actor === f.config.id && probe.move.id === move.id) probe.start = f.startFrame;
     if (!this.branch) this.starts.push({ actor: f, move, x: f.x, z: f.z, yaw: inp.hasAim ? inp.aimYaw : f.yaw });
 
     f.buffered = null;
@@ -2575,8 +2663,8 @@ export class ArenaWorld {
   }
 
   private testHitWindow(
-    attacker: FighterRuntime,
-    target: FighterRuntime,
+    attacker: Pick<FighterRuntime, 'x' | 'z' | 'yaw'>,
+    target: Pick<FighterRuntime, 'x' | 'z' | 'stats'>,
     hw: HitWindowSpec,
     extraReach = 0,
   ): { hit: boolean; isSweetSpot: boolean; efficiency: number } {
@@ -3014,14 +3102,9 @@ export class ArenaWorld {
   private spawnProjectile(
     attacker: FighterRuntime,
     move: CombatMoveDef,
-    specOverride?: ProjectileSpawnSpec,
     hitWindow?: HitWindowSpec,
   ): void {
-    const spec: ProjectileSpawnSpec = specOverride ?? move.projectile ?? {
-      speed: 18,
-      maxRange: Math.max(4, move.reach),
-      radius: 0.24,
-    };
+    const spec = projectileSpec(move, hitWindow);
     const sinY = Math.sin(attacker.yaw);
     const cosY = Math.cos(attacker.yaw);
     const sideX = cosY;
@@ -3295,6 +3378,7 @@ export class ArenaWorld {
         if (hitDist > target.stats.radius + p.radius + 0.12) continue;
 
         p.hitTargetIds.add(target.config.id);
+        this.noteContact(owner, target, p.startFrame);
         owner.lastAttackedTargetId = target.config.id;
         this.projectileOrigin = p.startFrame;
         const outcome = this.resolveRangedAttackHit({
@@ -3323,6 +3407,11 @@ export class ArenaWorld {
     }
   }
 
+  private noteContact(actor: FighterRuntime, target: FighterRuntime, start: number): void {
+    const probe = this.contactProbe;
+    if (probe && probe.actor === actor.config.id && probe.target === target.config.id && probe.start === start) probe.touched = true;
+  }
+
   private resolveCombatHits(): void {
     for (const attacker of this.fighters) {
       if (attacker.state !== 'attack' || !attacker.activeMove || attacker.hitstopTimer > 0 || attacker.activeMove === GLOBAL_COUNTER_CLASH) continue;
@@ -3337,7 +3426,7 @@ export class ArenaWorld {
           const spawnKey = `proj_spawn:${hw.id}`;
           if (attacker.hitRegistry.has(spawnKey)) continue;
           attacker.hitRegistry.set(spawnKey, new Set());
-          this.spawnProjectile(attacker, move, hw.spawnProjectiles, hw);
+          this.spawnProjectile(attacker, move, hw);
         }
         continue;
       }
@@ -3350,7 +3439,7 @@ export class ArenaWorld {
           const spawnKey = `proj_spawn:${hw.id}`;
           if (!attacker.hitRegistry.has(spawnKey)) {
             attacker.hitRegistry.set(spawnKey, new Set());
-            this.spawnProjectile(attacker, move, hw.spawnProjectiles, hw);
+            this.spawnProjectile(attacker, move, hw);
           }
           continue;
         }
@@ -3373,6 +3462,7 @@ export class ArenaWorld {
 
           const res = this.testHitWindow(attacker, target, hw, evadeExtraReach);
           if (!res.hit || (this.terrain && !this.terrain.lineOpen(attacker.x, attacker.z, target.x, target.z))) continue;
+          this.noteContact(attacker, target, attacker.startFrame);
 
           attacker.lastAttackedTargetId = target.config.id;
 
@@ -3441,6 +3531,7 @@ export class ArenaWorld {
             distToTarget <= Math.max(move.reach, target.activeMove.reach) + 0.80;
 
           if (targetInMeleeExchange && target.activeMove) {
+            this.noteContact(target, attacker, target.startFrame);
             const targetMove = target.activeMove;
             attacker.clashResolvedThisMove = true;
             target.clashResolvedThisMove = true;

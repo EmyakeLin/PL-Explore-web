@@ -18,6 +18,70 @@ function manualArena(command: (self: FighterSnapshot, t: number) => Partial<Figh
 }
 
 describe('武者本能与接管', () => {
+  it('二十五级本能从十米外先接近，第一记单手剑普攻能碰到站定的一级对手', () => {
+    const world = new ArenaWorld();
+    try {
+      world.spawnFighter({ ...fighter('hero', 0, -5), level: 25, weaponId: 'one_handed_sword' },
+        { kind: 'player', useInstinct: true, update: self => rest(self.yaw) });
+      world.spawnFighter({ ...fighter('target', 1, 5), spawn: { x: 0, z: 5, yaw: 0 } },
+        { kind: 'ai', update: self => rest(self.yaw) });
+      let firstMove: string | undefined, contact = false;
+      for (let i = 0; i < 600 && !contact; i++) {
+        const frame = world.step(1 / 60), [hero, target] = frame.fighters;
+        if (hero!.activeMove && !firstMove) {
+          firstMove = hero!.activeMove.id;
+          expect(Math.hypot(hero!.x - target!.x, hero!.z - target!.z)).toBeLessThan(4);
+        }
+        contact = frame.matchStats.hitsLanded > 0;
+        if (firstMove && !contact) expect(hero!.activeMove?.id).toBe(firstMove);
+      }
+      expect(contact).toBe(true);
+    } finally { world.dispose(); }
+  });
+
+  it('按动作判定选择起手距离，弹射刀横线终结技太近会后撤，远程射击可以在八米外起手', () => {
+    for (const [weaponId, distance, slot, fire] of [
+      ['ejector_katana', 8, 'lightPressed', false], ['ejector_katana', 1.5, 'ultimatePressed', false],
+      ['ejector_katana', 3.6, 'ultimatePressed', true], ['longbow', 8, 'lightPressed', true],
+    ] as const) {
+      const world = new ArenaWorld(12);
+      try {
+        world.spawnFighter({ ...fighter('npc', 1, 0), weaponId }, { kind: 'ai', update: f => rest(f.yaw) });
+        world.spawnFighter(fighter('target', 0, distance), { kind: 'player', update: f => rest(f.yaw) });
+        const order = world.aimNpcAttack('npc', 'target', slot);
+        expect(order[slot]).toBe(fire);
+        if (!fire) expect(Math.sign(order.moveZ)).toBe(distance < 2 ? -1 : 1);
+      } finally { world.dispose(); }
+    }
+  });
+  it('自动终结技在连段里排队后目标走远，起手复核会保留能量', () => {
+    const world = new ArenaWorld(14);
+    let opened = false, ordered = false, escaped = false;
+    try {
+      world.spawnFighter(fighter('hero', 0, 1.5), { kind: 'player', update: f => rest(f.yaw) });
+      world.spawnFighter({ ...fighter('npc', 1, 0), weaponId: 'greatsword' }, {
+        kind: 'ai', update: npc => {
+          if (!opened) { opened = true; return world.aimNpcAttack('npc', 'hero', 'lightPressed'); }
+          if (!ordered && npc.activeMove?.slot === 'light') {
+            const input = world.aimNpcAttack('npc', 'hero', 'ultimatePressed');
+            ordered = input.ultimatePressed;
+            return input;
+          }
+          return rest(npc.yaw);
+        },
+      });
+      for (let i = 0; i < 150; i++) {
+        const npc = world.step(1 / 60).fighters[1]!;
+        if (!escaped && npc.pendingCommand === 'ultimate') {
+          world.warpTraveller(0, 11);
+          escaped = true;
+        }
+        expect(npc.ultimateEnergy).toBe(100);
+      }
+      expect(ordered && escaped).toBe(true);
+      expect(world.getSnapshots()[1]!.pendingCommand).toBeUndefined();
+    } finally { world.dispose(); }
+  });
   it.each(['skill', 'ultimate'] as const)('手动 %s 在背后来弹时承伤，直到收招都不接受自动急闪', (slot) => {
     const world = new ArenaWorld();
     let fired = false, shot = false, hitDuringCast = false;

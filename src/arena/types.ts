@@ -481,6 +481,8 @@ export interface FighterConfig {
 }
 
 export interface FighterInput {
+  /** Opponent tracked by an automatic attack until its buffered start. */
+  targetId?: string;
   defensePressed?: boolean;
   cycleWeaponPressed?: boolean;
   resonancePressed?: boolean;

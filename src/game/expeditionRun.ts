@@ -46,7 +46,10 @@ export class ExpeditionRun {
             self.state === 'hitstun' || self.state === 'stagger') return input;
         const distance = Math.hypot(target.x - self.x, target.z - self.z);
         const now = this.world.elapsedWorldTime;
-        if (distance > reach || !this.floor.lineOpen(self.x, self.z, target.x, target.z)) {
+        const next = attacks + 1;
+        const fold = r.champion && next % 4 === 2 && self.resonanceCharges;
+        const weaponReady = r.humanoid && !fold && now >= nextAttack;
+        if ((!weaponReady && distance > reach) || !this.floor.lineOpen(self.x, self.z, target.x, target.z)) {
           const p = this.floor.nextStep(self.x, self.z, target.x, target.z);
           const dx = p.x - self.x, dz = p.z - self.z, length = Math.hypot(dx, dz);
           if (length > 0.01) {
@@ -58,11 +61,15 @@ export class ExpeditionRun {
         input.hasAim = true;
         input.aimYaw = Math.atan2(target.x - self.x, target.z - self.z);
         if (now >= nextAttack) {
-          attacks++;
-          if (r.champion && attacks % 4 === 2 && self.resonanceCharges) input.resonancePressed = true;
-          else if (r.champion && attacks % 4 === 0 && self.ultimateEnergy >= 100) input.ultimatePressed = true;
-          else if (r.champion && attacks % 3 === 0 && self.skillCd <= 0) input.skillPressed = true;
-          else input.lightPressed = true;
+          if (fold) input.resonancePressed = true;
+          else {
+            const choice = r.champion && next % 4 === 0 && self.ultimateEnergy >= 100 ? 'ultimatePressed'
+              : r.champion && next % 3 === 0 && self.skillCd <= 0 ? 'skillPressed' : 'lightPressed';
+            const aimed = this.world.aimNpcAttack(self.id, target.id, choice);
+            if (!aimed[choice]) return aimed;
+            Object.assign(input, aimed);
+          }
+          attacks = next;
           nextAttack = now + interval;
         } else if (profile?.keepDistance && distance > 0 && distance < profile.keepDistance) {
           input.moveX = (self.x - target.x) / distance;
