@@ -29,6 +29,7 @@ import type { CombatMoveDef, WeaponCombatKit } from './types.js';
 import { getPackAsCombatKit, listWeaponPacks } from '../weapons/loader.js';
 import { packToCombatKit } from '../weapons/types.js';
 import { BACKLOG_COMBAT_KITS } from './backlogCombatKits.js';
+import { getCreatureKit } from './creatureKits.js';
 
 const BLADE_GRIP_Y = 0.15;
 
@@ -263,6 +264,11 @@ export function getWeaponKit(weaponId: string): WeaponCombatKit {
   const packKit = getPackAsCombatKit(weaponId);
   if (packKit) return packKit;
   throw new Error(`未注册的武器实战模组: "${weaponId}"`);
+}
+
+/** Encounter actors may have natural attacks; only actual weapons are equipable. */
+export function getFighterKit(id: string): WeaponCombatKit {
+  return getCreatureKit(id) ?? getWeaponKit(id);
 }
 
 export function listWeaponKits(): WeaponCombatKit[] {

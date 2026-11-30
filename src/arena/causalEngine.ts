@@ -61,6 +61,7 @@ export function resolveHitWindowMath(move: CombatMoveDef, hw?: HitWindowSpec): R
 }
 
 export interface TargetFiveDimView {
+  hasFrontalDefense?: boolean;
   id: string;
   x: number;
   z: number;
@@ -316,7 +317,7 @@ export function evaluateFrontalGuardExchange(params: {
   const { deficits } = credit;
 
   // 若目标已破防失衡（stagger）或彻底暴露盲侧（绕背/大角度侧切），防线直接撕开
-  if (target.isStaggered || deficits.outsideGuardArc >= 0.52) {
+  if (target.hasFrontalDefense === false || target.isStaggered || deficits.outsideGuardArc >= 0.52) {
     return { outcome: 'breaks_through', defenseScore: 0.15, offenseBreakScore: 1.5 };
   }
 

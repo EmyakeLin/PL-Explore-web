@@ -37,6 +37,7 @@ export function intent(choice: Choice, dx: number, dz: number, first: boolean): 
 export class TacticalAIController implements FighterController {
   readonly kind = 'ai' as const;
   readonly useInstinct = true;
+  readonly tacticalCommands = ['specialPressed', 'skillPressed', 'ultimatePressed', 'weaponSwitchPressed', 'weaponReloadPressed'] as const;
   update(self: FighterSnapshot): FighterInput { return rest(self.yaw); }
 }
 

@@ -1,12 +1,13 @@
 import {
   ArenaWorld,
-  TacticalAIController,
+  rest,
   type ArenaFrameOutput,
   type FighterConfig,
   type FighterController,
   type FighterSnapshot,
 } from '../arena/index.js';
-import { ExplorationFloor, type ExplorationMode } from './exploration.js';
+import { getCreatureProfile } from '../arena/creatureKits.js';
+import { ExplorationFloor, MAX_ENCOUNTER_HUMANOIDS, type ExplorationMode, type Resident } from './exploration.js';
 
 export class ExpeditionRun {
   floor!: ExplorationFloor;
@@ -30,8 +31,49 @@ export class ExpeditionRun {
     if (traveller) this.world.restoreTraveller(traveller);
     this.awake.clear();
   }
+  private residentController(r: Resident): FighterController {
+    const profile = getCreatureProfile(r.weapon);
+    const reach = profile?.attackRange ?? 1.65;
+    const interval = profile?.interval ?? (r.champion ? 1.65 : 2.5);
+    let nextAttack = this.world.elapsedWorldTime + 0.65;
+    let attacks = 0;
+    return {
+      kind: 'ai',
+      update: (self, all) => {
+        const input = rest(self.yaw);
+        const target = all.find(actor => actor.controllerKind === 'player' && actor.state !== 'dead');
+        if (!target || self.state === 'dead' || self.state === 'attack' ||
+            self.state === 'hitstun' || self.state === 'stagger') return input;
+        const distance = Math.hypot(target.x - self.x, target.z - self.z);
+        const now = this.world.elapsedWorldTime;
+        if (distance > reach || !this.floor.lineOpen(self.x, self.z, target.x, target.z)) {
+          const p = this.floor.nextStep(self.x, self.z, target.x, target.z);
+          const dx = p.x - self.x, dz = p.z - self.z, length = Math.hypot(dx, dz);
+          if (length > 0.01) {
+            input.moveX = dx / length;
+            input.moveZ = dz / length;
+          }
+          return input;
+        }
+        input.hasAim = true;
+        input.aimYaw = Math.atan2(target.x - self.x, target.z - self.z);
+        if (now >= nextAttack) {
+          attacks++;
+          if (r.champion && attacks % 4 === 2 && self.resonanceCharges) input.resonancePressed = true;
+          else if (r.champion && attacks % 4 === 0 && self.ultimateEnergy >= 100) input.ultimatePressed = true;
+          else if (r.champion && attacks % 3 === 0 && self.skillCd <= 0) input.skillPressed = true;
+          else input.lightPressed = true;
+          nextAttack = now + interval;
+        } else if (r.humanoid && attacks > 0 && now > nextAttack - 0.45) {
+          input.guardHeld = true;
+        }
+        return input;
+      },
+    };
+  }
   private syncResidents(player: FighterSnapshot, frame: ArenaFrameOutput) {
     const floor = this.floor;
+    let activeHumanoids = 0;
     for (const f of frame.fighters) {
       if (f.controllerKind === 'player') continue;
       if (f.state === 'dead' && !floor.defeated.has(f.id)) {
@@ -44,6 +86,8 @@ export class ExpeditionRun {
         resident.z = f.z;
         this.world.sleepFighter(f.id);
         this.awake.delete(f.id);
+      } else if (f.state !== 'dead' && !getCreatureProfile(f.weaponId)) {
+        activeHumanoids++;
       }
     }
     for (const r of floor.residents) {
@@ -51,22 +95,26 @@ export class ExpeditionRun {
         continue;
       if (Math.hypot(r.x - player.x, r.z - player.z) > 10 || !floor.lineOpen(player.x, player.z, r.x, r.z))
         continue;
+      if (r.humanoid && activeHumanoids >= MAX_ENCOUNTER_HUMANOIDS) continue;
       if (!this.world.wakeFighter(r.id))
         this.world.spawnFighter(
           {
             id: r.id,
-            name: r.champion ? '守擂者' : '巡守',
+            name: getCreatureProfile(r.weapon)?.name ?? (r.champion ? '守擂者' : '巡守'),
             team: 1,
-            level: this.hero.level + (r.champion ? 2 : 0),
+            level: r.champion ? 3 : 1,
+            encounterRole: r.humanoid ? (r.champion ? 'warden' : 'patrol') : undefined,
+            resonanceSkill: r.champion ? 'res_space_fold_step' : undefined,
             weaponId: r.weapon,
             controllerKind: 'ai',
             spawn: { x: r.x, z: r.z, yaw: Math.atan2(player.x - r.x, player.z - r.z) },
             teamColorHex: r.champion ? '#f4c36e' : '#ee8a78',
             bodyTintHex: '#746267',
           },
-          new TacticalAIController(),
+          this.residentController(r),
         );
       this.awake.add(r.id);
+      if (r.humanoid) activeHumanoids++;
     }
   }
   step(dt: number): ArenaFrameOutput {

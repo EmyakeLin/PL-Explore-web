@@ -2,7 +2,8 @@ import { describe, it, expect } from 'vitest';
 import { CELL, PORT, ExplorationFloor, metres, type ExplorationMode } from '../game/exploration.js';
 import { ExpeditionRun } from '../game/expeditionRun.js';
 import { DEFAULT_MATCH_PRESET } from '../game/matchPresets.js';
-import { rest } from '../arena/index.js';
+import { ArenaWorld, rest } from '../arena/index.js';
+import { getCreatureProfile } from '../arena/creatureKits.js';
 
 describe('连续探索楼层', () => {
   it('空洞在路口才生成；回头、远望和重复经过已用接口均不重抽', () => {
@@ -62,7 +63,87 @@ describe('连续探索楼层', () => {
           expect(f.markers.filter((m) => m.kind === 'exit')).toHaveLength(1);
           expect(f.markers.filter((m) => m.kind === 'event')).toHaveLength(1);
           expect(f.residents.every((r) => f.at(r.x, r.z))).toBe(true);
+          const humanoids = new Map<number, number>();
+          for (const r of f.residents.filter(r => r.humanoid)) {
+            const tile = f.at(r.x, r.z)!.order;
+            humanoids.set(tile, (humanoids.get(tile) ?? 0) + 1);
+          }
+          expect(Math.max(0, ...humanoids.values())).toBeLessThanOrEqual(2);
         }
+  });
+  it('普通遭遇混合生物和巡守，相邻地块同时唤醒时也最多出现两名人形', () => {
+    const run = new ExpeditionRun('world', 42, DEFAULT_MATCH_PRESET.fighters[0]!, () => ({
+      kind: 'player', update: f => rest(f.yaw),
+    }));
+    try {
+      const residents = run.floor.residents;
+      const kinds = new Set(residents.map(r => r.humanoid ? 'patrol' : r.weapon));
+      expect(kinds).toEqual(new Set(['patrol', 'shale_crawler', 'lantern_moth']));
+      for (const r of residents) { r.x = 1; r.z = 3; }
+      run.step(1 / 60);
+      const foes = run.world.getSnapshots().slice(1);
+      expect(foes.filter(f => !getCreatureProfile(f.weaponId))).toHaveLength(2);
+      expect(foes.find(f => f.weaponId === 'shale_crawler')).toMatchObject({ maxHp: 34, maxShield: 0, maxArmor: 0 });
+      expect(foes.find(f => f.weaponId === 'lantern_moth')).toMatchObject({ maxHp: 22, maxShield: 0, maxArmor: 0 });
+      expect(foes.find(f => f.name === '巡守')).toMatchObject({ maxHp: 65, level: 1 });
+      expect(run.world.setWeaponOrder(run.world.getSnapshots()[0]!.id, ['ejector_katana', 'shale_crawler'])).toBe(false);
+    } finally {
+      run.dispose();
+    }
+  });
+  it('普通巡守即使收到终结技或共鸣技能指令也无法施放', () => {
+    const world = new ArenaWorld();
+    let attemptFold = false;
+    try {
+      const [hero, enemy] = DEFAULT_MATCH_PRESET.fighters;
+      world.spawnFighter(hero!, { kind: 'player', update: f => rest(f.yaw) });
+      world.spawnFighter({ ...enemy!, encounterRole: 'patrol', resonanceSkill: 'res_space_fold_step' }, {
+        kind: 'ai', update: f => ({ ...rest(f.yaw), resonancePressed: attemptFold, ultimatePressed: !attemptFold }),
+      });
+      for (let i = 0; i < 40; i++) {
+        attemptFold = i >= 20;
+        const frame = world.step(0.05);
+        const patrol = frame.fighters[1]!;
+        expect(patrol.activeMove).toBeNull();
+        expect(patrol.ultimateEnergy).toBe(100);
+        expect(patrol.resonanceCharges).toBe(0);
+        expect(frame.callouts.some(c => c.text.includes('空间折跃'))).toBe(false);
+      }
+    } finally {
+      world.dispose();
+    }
+  });
+  it('第五层鸣钟后，守擂者在实际交战中施放共鸣技和武器终结技', () => {
+    const run = new ExpeditionRun('world', 42, DEFAULT_MATCH_PRESET.fighters[0]!, () => ({
+      kind: 'player', update: f => rest(f.yaw),
+    }));
+    try {
+      for (let floor = 1; floor < 5; floor++) {
+        const exit = metres(run.floor.markers.find(marker => marker.kind === 'exit')!);
+        run.world.warpTraveller(exit.x, exit.z);
+        run.interact();
+        expect(run.floor.floor).toBe(floor + 1);
+      }
+      const bell = metres(run.floor.markers.find(marker => marker.kind === 'event')!);
+      for (const resident of run.floor.residents) {
+        if (!resident.champion) run.floor.defeat(resident.id);
+      }
+      run.world.setHpLocked(true);
+      run.world.warpTraveller(bell.x, bell.z);
+      run.step(0.05);
+      expect(run.world.getSnapshots()).toHaveLength(1);
+      run.interact();
+      let sawFold = false, sawFinisher = false;
+      for (let i = 0; i < 600 && !(sawFold && sawFinisher); i++) {
+        const frame = run.step(0.05);
+        sawFold ||= frame.callouts.some(c => c.text.includes('空间折跃')) &&
+          frame.fighters.some(f => f.name === '守擂者' && f.resonanceCharges === 0);
+        sawFinisher ||= frame.fighters.some(f => f.name === '守擂者' && f.activeMove?.slot === 'ultimate');
+      }
+      expect({ sawFold, sawFinisher }).toEqual({ sawFold: true, sawFinisher: true });
+    } finally {
+      run.dispose();
+    }
   });
   it('各层事件实际改变补给、可走格、交付、位置与第五层的撤离条件', () => {
     const floors = [1, 2, 3, 4, 5].map((n) => new ExplorationFloor('world', n, 3));
@@ -108,9 +189,10 @@ describe('连续探索楼层', () => {
     try {
       dx = 1;
       dz = 0;
-      for (let i = 0; i < 90; i++) run.step(1 / 60);
+      for (let i = 0; i < 180; i++) run.step(1 / 60);
       expect(run.floor.pieces.length).toBe(1);
-      expect(run.world.getSnapshots()[0]!.x).toBeLessThan(3.75);
+      expect(run.world.getSnapshots()[0]!.x).toBeGreaterThan(6);
+      expect(run.world.getSnapshots()[0]!.x).toBeLessThan(2.5 * CELL);
       run.world.warpTraveller(0, 0);
       dx = 0;
       dz = -1;

@@ -459,6 +459,9 @@ export interface WeaponCombatKit {
 }
 
 export interface FighterConfig {
+  /** Authored humanoid opponents in exploration. */
+  encounterRole?: 'patrol' | 'warden';
+  resonanceSkill?: 'res_space_fold_step';
   weaponOrder?: string[];
   id: string;
   name: string;
@@ -509,6 +512,7 @@ export interface FighterInput {
 }
 
 export interface FighterSnapshot {
+  resonanceCharges?: number;
   defenseEnergy: number;
   ultimateEnergy: number;
   defenseLabel: string;
@@ -672,6 +676,8 @@ export interface MatchStats {
 
 export interface FighterController {
   readonly useInstinct?: boolean;
+  /** Extra commands supplied by the arena opponent's tactics. The player's instinct has no skill slots. */
+  readonly tacticalCommands?: readonly ('specialPressed' | 'skillPressed' | 'ultimatePressed' | 'weaponSwitchPressed' | 'weaponReloadPressed')[];
   readonly kind: 'player' | 'ai';
   update(self: FighterSnapshot, allFighters: readonly FighterSnapshot[], arenaRadius: number, dt: number): FighterInput;
   dispose?(): void;

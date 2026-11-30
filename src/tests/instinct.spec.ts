@@ -18,6 +18,25 @@ function manualArena(command: (self: FighterSnapshot, t: number) => Partial<Figh
 }
 
 describe('武者本能与接管', () => {
+  it('玩家本能只规划普攻与基础移动防御，终结技保留到玩家下令', () => {
+    let finish = false;
+    const world = manualArena(() => ({ ultimatePressed: finish }));
+    const allowed = new Set(['approach','retreat','wait','left','right','guardHeld','lightPressed','evadePressed','evadeRight','evadeBack']);
+    for (let i = 0; i < 240; i++) {
+      const hero = world.step(1 / 60).fighters[0]!;
+      expect(hero.ultimateEnergy).toBe(100);
+      if (hero.activeMove) expect(hero.activeMove.slot).toBe('light');
+    }
+    const forecast = world.getDecisionForecast('hero')!;
+    expect(forecast.actions.length).toBeGreaterThan(0);
+    expect(forecast.actions.every(a => allowed.has(a.choice))).toBe(true);
+    finish = true;
+    world.step(1 / 60);
+    finish = false;
+    let fired = false;
+    for (let i = 0; i < 150 && !fired; i++) fired = world.step(1 / 60).fighters[0]!.activeMove?.slot === 'ultimate';
+    expect(fired).toBe(true);
+  });
   it('两招合力、可替代的两招以及无关第三招得到各自的边际贡献', () => {
     for (const value of [(m: number) => Number((m & 3) === 3), (m: number) => Number((m & 3) !== 0)]) {
       const shares = marginalCredits(3, value);

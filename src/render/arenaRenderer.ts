@@ -10,6 +10,7 @@
 
 import * as THREE from 'three';
 import { buildExpeditionMesh } from './explorationTerrain.js';
+import { CreatureModel, isCreature } from './expeditionCreatures.js';
 import type { ExplorationFloor } from '../game/exploration.js';
 import type { ArenaFrameOutput } from '../arena/arenaWorld.js';
 import type { EchoArcSamplePoint, EchoFlashInstance, FighterSnapshot, WorldVfxPulse } from '../arena/types.js';
@@ -30,6 +31,7 @@ interface ActorVisualSlot {
   weaponId: string;
   teamColorHex: string;
   root: THREE.Group;
+  creature?: CreatureModel;
   rig: CharacterRigInstance | null;
   weapon: LoadedWeaponRig | null;
   loading: boolean;
@@ -390,6 +392,10 @@ export class ArenaRenderer {
 
   private ensureActorSlot(f: FighterSnapshot): ActorVisualSlot {
     let slot = this.slots.get(f.id);
+    if (slot && slot.weaponId !== f.weaponId && (slot.creature || isCreature(f.weaponId))) {
+      this.releaseSlot(slot);
+      slot = undefined;
+    }
     if (slot) {
       if (slot.weaponId !== f.weaponId && !slot.loading) {
         slot.weaponId = f.weaponId;
@@ -469,8 +475,23 @@ export class ArenaRenderer {
       guardDome,
     };
     this.slots.set(f.id, slot);
-    this.loadSlotModels(slot, f);
+    if (isCreature(f.weaponId)) {
+      slot.creature = new CreatureModel(f.weaponId);
+      root.add(slot.creature.root);
+      slot.eyeLocalL.copy(slot.creature.eyeLeft);
+      slot.eyeLocalR.copy(slot.creature.eyeRight);
+    } else this.loadSlotModels(slot, f);
     return slot;
+  }
+
+  private releaseSlot(slot: ActorVisualSlot): void {
+    this.actorsRoot.remove(slot.root);
+    this.slots.delete(slot.id);
+    for (const marker of [slot.ringMesh, slot.facingChevron, slot.guardDome]) {
+      marker.geometry.dispose();
+      (marker.material as THREE.Material).dispose();
+    }
+    for (const material of slot.bodyMaterials) material.dispose();
   }
 
   private async loadSlotModels(slot: ActorVisualSlot, f: FighterSnapshot): Promise<void> {
@@ -480,6 +501,7 @@ export class ArenaRenderer {
         slot.rig ? Promise.resolve(slot.rig) : this.models.createCharacterRig(),
         this.models.createWeaponInstance(f.weaponId),
       ]);
+      if (this.slots.get(f.id) !== slot) return;
 
       if (!slot.rig) {
         slot.rig = rig;
@@ -624,8 +646,7 @@ export class ArenaRenderer {
     const aliveIds = new Set(frameOut.fighters.map((f) => f.id));
     for (const [id, slot] of this.slots) {
       if (!aliveIds.has(id)) {
-        this.actorsRoot.remove(slot.root);
-        this.slots.delete(id);
+        this.releaseSlot(slot);
       }
     }
 
@@ -637,6 +658,7 @@ export class ArenaRenderer {
       const slot = this.ensureActorSlot(f);
       slot.root.position.set(f.x, 0, f.z);
       slot.root.rotation.y = f.yaw;
+      slot.creature?.update(f);
       slot.root.updateMatrixWorld(true);
 
       const kf = f.kinematicFrame;
@@ -999,6 +1021,11 @@ export class ArenaRenderer {
         const dstHeadM = attackerSlot.rig.headGroup.matrixWorld;
         eyeDestL = attackerSlot.eyeLocalL.clone().applyMatrix4(dstHeadM);
         eyeDestR = attackerSlot.eyeLocalR.clone().applyMatrix4(dstHeadM);
+      } else if (attackerSlot?.creature) {
+        const body = attackerSlot.creature.body;
+        body.updateWorldMatrix(true, false);
+        eyeDestL = vis.eyeLocalL.clone().applyMatrix4(body.matrixWorld);
+        eyeDestR = vis.eyeLocalR.clone().applyMatrix4(body.matrixWorld);
       } else if (liveAttacker) {
         const dstHead = this.computeBodyAndHeadMatrices(liveAttacker.kinematicFrame).headM;
         const dstActorM = new THREE.Matrix4()
@@ -1034,12 +1061,13 @@ export class ArenaRenderer {
 
   private createEchoVisual(echo: EchoFlashInstance, liveAttacker?: FighterSnapshot): EchoVisualInstance | null {
     const attackerSlot = this.slots.get(echo.attackerId);
+    const creature = isCreature(echo.weaponId) ? new CreatureModel(echo.weaponId) : null;
     let rigSource: CharacterRigInstance | null = attackerSlot?.rig ?? null;
     let weaponSource: LoadedWeaponRig | null = attackerSlot?.weapon ?? null;
     let eyeLocalL = attackerSlot?.eyeLocalL.clone() ?? new THREE.Vector3(-0.065, 0.035, 0.14);
     let eyeLocalR = attackerSlot?.eyeLocalR.clone() ?? new THREE.Vector3(0.065, 0.035, 0.14);
 
-    if (!rigSource || !weaponSource) {
+    if (!creature && (!rigSource || !weaponSource)) {
       for (const slot of this.slots.values()) {
         if (slot.rig && (!rigSource || slot.weaponId === echo.weaponId)) {
           rigSource = slot.rig;
@@ -1051,7 +1079,7 @@ export class ArenaRenderer {
         }
       }
     }
-    if (!rigSource) return null;
+    if (!rigSource && !creature) return null;
 
     const startX = echo.worldX;
     const startZ = echo.worldZ;
@@ -1064,6 +1092,14 @@ export class ArenaRenderer {
     actorRoot.rotation.y = echo.yaw;
 
     const { bodyRenderM, headM } = this.computeBodyAndHeadMatrices(echo.kinematicSnapshot);
+    if (creature) {
+      creature.poseAtAttackEcho();
+      creature.body.updateMatrix();
+      bodyRenderM.copy(creature.body.matrix);
+      headM.copy(creature.body.matrix);
+      eyeLocalL.copy(creature.eyeLeft);
+      eyeLocalR.copy(creature.eyeRight);
+    }
     const matSet = new Set<THREE.MeshBasicMaterial>();
     const collectMats = (obj: THREE.Object3D, out: Set<THREE.MeshBasicMaterial>): void => {
       obj.traverse((child) => {
@@ -1078,14 +1114,14 @@ export class ArenaRenderer {
     const silhouetteHex = `#${new THREE.Color('#182032').lerp(new THREE.Color(echo.colorHex), 0.32).getHexString()}`;
     const initOpacity = 0.14 + 0.36 * depth;
 
-    const bodyGhost = cloneAsEchoGhost(rigSource.bodyGroup, silhouetteHex, initOpacity, THREE.NormalBlending);
+    const bodyGhost = cloneAsEchoGhost(creature?.body ?? rigSource!.bodyGroup, silhouetteHex, initOpacity, THREE.NormalBlending);
     bodyGhost.matrixAutoUpdate = false;
     bodyGhost.matrix.copy(bodyRenderM);
     bodyGhost.matrixWorldNeedsUpdate = true;
     collectMats(bodyGhost, matSet);
     actorRoot.add(bodyGhost);
 
-    if (rigSource.headGroup) {
+    if (!creature && rigSource?.headGroup) {
       const headGhost = cloneAsEchoGhost(rigSource.headGroup, silhouetteHex, initOpacity, THREE.NormalBlending);
       headGhost.matrixAutoUpdate = false;
       headGhost.matrix.copy(headM);
@@ -1094,7 +1130,7 @@ export class ArenaRenderer {
       actorRoot.add(headGhost);
     }
 
-    if (weaponSource) {
+    if (!creature && weaponSource) {
       const bladeGhost = cloneAsEchoGhost(weaponSource.rawMainGroup, silhouetteHex, initOpacity, THREE.NormalBlending);
       bladeGhost.matrixAutoUpdate = false;
       bladeGhost.matrix.copy(echo.kinematicSnapshot.bladeMatrix);

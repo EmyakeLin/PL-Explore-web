@@ -20,6 +20,12 @@
     body.export-modal-open #game-gl {
       cursor: default;
     }
+    body:not(.export-modal-open) #game-gl[data-cursor="explore"] {
+      cursor: crosshair;
+    }
+    body:not(.export-modal-open) #game-gl[data-cursor="menu"] {
+      cursor: default;
+    }
     #game-gl, #game-hud {
       position: fixed;
       inset: 0;

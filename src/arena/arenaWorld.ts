@@ -1,4 +1,5 @@
 import { BASIC_ULTIMATE_GAINS } from './energyRules.js';
+import { SYSTEM_RESONANCE_ACTIONS } from '../engine/resonances.js';
 import leafModel from './continuationValue.json';
 import { eligibleIntents, direct, intent, marginalCredits, rest, type Choice } from './aiController.js';
 import * as THREE from 'three';
@@ -51,7 +52,8 @@ import {
   type WorldVfxPulse,
   type WoundLevel,
 } from './types.js';
-import { getWeaponKit } from './weaponRegistry.js';
+import { getFighterKit, getWeaponKit } from './weaponRegistry.js';
+import { getCreatureProfile } from './creatureKits.js';
 import { getWeaponDefense, GLOBAL_COUNTER_CLASH, getCounterFollowup } from './weaponSkills.js';
 
 export const DEFAULT_ARENA_RADIUS = 8.4;
@@ -125,8 +127,11 @@ export function clampToOctagon(
   };
 }
 
+const foldStep = SYSTEM_RESONANCE_ACTIONS.space.find(a => a.id === 'res_space_fold_step')!;
+const foldDistance = foldStep.specialRule?.type === 'spatial_blink' ? foldStep.specialRule.maxDist : 0;
+
 interface BufferedAction {
-  kind: 'light' | 'special' | 'skill' | 'ultimate' | 'evade' | 'utility_switch' | 'utility_reload' | 'defense' | 'cycle';
+  kind: 'light' | 'special' | 'skill' | 'ultimate' | 'evade' | 'utility_switch' | 'utility_reload' | 'defense' | 'cycle' | 'resonance';
   ttl: number;
   manual?: boolean;
   expiresAt?: number;
@@ -150,6 +155,8 @@ interface FighterRuntime {
   stats: BaseCombatStats;
   kit: WeaponCombatKit;
   controller: FighterController;
+  resonanceCharges: number;
+  foldCast?: { x: number; z: number; yaw: number; activateAt: number; finishAt: number; activated: boolean };
   weaponState: WeaponBlackboard;
   lastAttackedTargetId: string | null;
 
@@ -515,7 +522,7 @@ export class ArenaWorld {
   }
 
   spawnFighter(config: FighterConfig, controller: FighterController): void {
-    const kit = getWeaponKit(config.weaponId);
+    const kit = getFighterKit(config.weaponId);
     if (this.frameNo > 0) this.invalidateBranches();
     const reqStr = kit.requiredStrength ?? 8;
     let stats: BaseCombatStats;
@@ -540,6 +547,14 @@ export class ArenaWorld {
         reqStr,
       );
     }
+    const creature = getCreatureProfile(kit.weaponId);
+    if (creature) {
+      stats = { ...stats, maxHp: creature.hp, maxPoise: creature.poise, moveSpeed: creature.speed,
+        maxShield: 0, shieldRegenRate: 0, maxArmor: 0 };
+    } else if (config.encounterRole === 'patrol') {
+      stats = { ...stats, maxHp: 65, maxPoise: 56, maxShield: 16, shieldRegenRate: 0, maxArmor: 0,
+        moveSpeed: 2.75, attackPower: stats.attackPower * 0.65, balancePower: stats.balancePower * 0.65 };
+    }
     const weaponState: WeaponBlackboard = { ...kit.initialWeaponState };
     const clamped = this.bound(config.spawn.x, config.spawn.z, stats.radius);
 
@@ -562,6 +577,7 @@ export class ArenaWorld {
       stats,
       kit,
       controller,
+      resonanceCharges: config.encounterRole === 'warden' && config.resonanceSkill === foldStep.id ? 1 : 0,
       weaponState,
       lastAttackedTargetId: null,
       x: clamped.x,
@@ -714,6 +730,7 @@ export class ArenaWorld {
       guardIntegrity: f.guardIntegrity,
       weaponInPosition: f.weaponInPosition,
       weaponWeight: f.kit.weight,
+      hasFrontalDefense: !getCreatureProfile(f.kit.weaponId) && (f.config.encounterRole !== 'patrol' || f.state === 'guard'),
       isGuarding: f.state === 'guard',
       recoveryRemaining: f.recoveryRemaining,
       isStaggered: f.state === 'stagger',
@@ -849,6 +866,7 @@ export class ArenaWorld {
       attributes: { ...f.stats.attributes },
       archetypeId: f.config.build?.archetypeId ?? f.config.archetypeId,
       gearLabel: f.stats.gear.label,
+      resonanceCharges: f.config.resonanceSkill ? f.resonanceCharges : undefined,
       maxFormIntegrity: f.stats.maxFormIntegrity,
       maxEchoLinks: f.stats.maxEchoLinks,
       intentMemorySec: f.stats.intentMemorySec,
@@ -1319,11 +1337,16 @@ export class ArenaWorld {
     const beliefs = this.hypotheses(view, self);
     f.replyModels = beliefs;
     const choices: Choice[] = ['approach', 'retreat', 'wait', 'left', 'right', 'guardHeld', 'lightPressed'];
-    if (self.specialCd <= 0) choices.push('specialPressed');
-    if (self.skillCd <= 0) choices.push('skillPressed');
-    if (self.ultimateEnergy >= 100) choices.push('ultimatePressed');
+    // Only an arena opponent can supply its own skill choices. Expedition inhabitants have authored moves.
+    const tactics = self.config.controllerKind === 'ai' && !self.config.encounterRole ? self.controller.tacticalCommands : undefined;
+    for (const command of tactics ?? []) {
+      const ready = command === 'ultimatePressed' ? self.ultimateEnergy >= 100 :
+        command === 'skillPressed' ? self.skillCd <= 0 : self.specialCd <= 0;
+      if (!ready) continue;
+      if ((command === 'weaponSwitchPressed' || command === 'weaponReloadPressed') && !self.kit.resolveUtilityMove) continue;
+      choices.push(command);
+    }
     if (self.evadeCd <= 0) choices.push('evadePressed','evadeRight','evadeBack');
-    if (self.kit.resolveUtilityMove && self.specialCd <= 0) choices.push('weaponSwitchPressed', 'weaponReloadPressed');
     const horizon = Math.min(1.45, 0.56 + self.stats.attributes.intelligence * 0.038);
     let best = -Infinity, deferred = -Infinity;
     const plans: { choice: Choice; target: string; values: number[]; responseRate: number; firstEffectSec: number | null }[] = [];
@@ -1331,8 +1354,10 @@ export class ArenaWorld {
     // Paired branches share beliefs, horizon and contact math. A later takeover may also elect to wait.
     // All attackers take part in every rollout. Aim alternatives need only include targets
     // reachable within the search horizon, plus the closest opponent to approach.
-    const reach = Math.max(self.kit.resolveUltimateMove(self.weaponState).reach, self.kit.resolveSkillMove(self.weaponState).reach,
-      self.kit.resolveSpecialMove(self.weaponState, self.comboStep).reach, self.kit.lightCombo[0]!.reach);
+    const reach = Math.max(self.kit.lightCombo[self.comboIndex % self.kit.lightCombo.length]!.reach,
+      choices.includes('ultimatePressed') ? self.kit.resolveUltimateMove(self.weaponState).reach : 0,
+      choices.includes('skillPressed') ? self.kit.resolveSkillMove(self.weaponState).reach : 0,
+      choices.includes('specialPressed') ? self.kit.resolveSpecialMove(self.weaponState, self.comboStep).reach : 0);
     const aims = targets.filter((e, j) => j === 0 || Math.hypot(e.x-self.x,e.z-self.z) <= reach + self.stats.moveSpeed * horizon);
     for (const target of aims.slice(0, 1 + Math.floor(self.stats.attributes.intelligence / 14))) {
       const ti = view.fighters.indexOf(target);
@@ -1859,6 +1884,16 @@ export class ArenaWorld {
     }
 
     this.captureInputBuffer(f, inp);
+    if (f.foldCast) {
+      const cast = f.foldCast;
+      if (!cast.activated && this.worldTime >= cast.activateAt) {
+        f.x = cast.x; f.z = cast.z; f.yaw = cast.yaw;
+        f.foldCast = { ...cast, activated: true };
+        this.pushPulse('shock_ring', new THREE.Vector3(f.x, 0.2, f.z), 0.36, '#bdabff', 1.3);
+      }
+      if (this.worldTime < cast.finishAt) return;
+      f.foldCast = undefined;
+    }
 
     const guardJustPressed = inp.guardHeld && !f.lastGuardHeld;
     f.lastGuardHeld = inp.guardHeld;
@@ -2072,7 +2107,9 @@ export class ArenaWorld {
     if (inp.instinct && f.buffered?.manual) return;
     if (!inp.instinct && (inp.guardHeld || inp.holdInstinct)) f.buffered = null;
     if (!inp.instinct && direct(inp) && !f.buffered?.manual) f.buffered = null;
-    if (inp.defensePressed) {
+    if (inp.resonancePressed && f.resonanceCharges > 0 && !inp.instinct) {
+      f.buffered = { kind: 'resonance', ttl: 0.3 };
+    } else if (inp.defensePressed) {
       f.buffered = { kind: 'defense', ttl: 0.30 };
     } else if (inp.cycleWeaponPressed) {
       f.buffered = { kind: 'cycle', ttl: 0.30 };
@@ -2102,12 +2139,46 @@ export class ArenaWorld {
     }
   }
 
+  private startWardenFold(f: FighterRuntime): boolean {
+    const target = this.enemies(f)[0];
+    if (!target || !f.resonanceCharges || f.config.encounterRole !== 'warden') return false;
+    const yaw = Math.atan2(target.x - f.x, target.z - f.z);
+    for (const angle of [yaw, yaw + Math.PI / 2, yaw - Math.PI / 2]) {
+      const p = this.bound(target.x + 1.55 * Math.sin(angle), target.z + 1.55 * Math.cos(angle), f.stats.radius);
+      if (p.hitWall || Math.hypot(p.x - f.x, p.z - f.z) > foldDistance ||
+          (this.terrain && !this.terrain.lineOpen(f.x, f.z, p.x, p.z))) continue;
+      this.enterState(f, 'idle');
+      f.vx = f.vz = 0;
+      f.resonanceCharges--;
+      const activateAt = this.worldTime + foldStep.phases.startup;
+      f.foldCast = { x: p.x, z: p.z, yaw: Math.atan2(target.x - p.x, target.z - p.z),
+        activateAt, finishAt: activateAt + foldStep.phases.active + foldStep.phases.recovery, activated: false };
+      this.pushCallout(f.x, 1.6, f.z, '共鸣 · 空间折跃', '#d5beff', 1);
+      this.pushPulse('shock_ring', new THREE.Vector3(p.x, 0.1, p.z), 0.32, '#bdabff', 1.1);
+      return true;
+    }
+    return false;
+  }
+
   private tryConsumeBufferedAction(f: FighterRuntime, inp: FighterInput): boolean {
     if (!f.buffered) return false;
     if ((f.buffered.expiresAt ?? Infinity) < this.worldTime) { f.buffered = null; return false; }
     if ((f.buffered.readyAt ?? 0) > this.worldTime) return false;
     inp = f.buffered.aim ?? inp;
     const kind = f.buffered.kind;
+    if (getCreatureProfile(f.kit.weaponId) && kind !== 'light') {
+      f.buffered = null;
+      return false;
+    }
+    if (f.config.encounterRole && (kind === 'defense' || kind === 'cycle' ||
+      (f.config.encounterRole === 'patrol' && kind !== 'light' && kind !== 'evade'))) {
+      f.buffered = null;
+      return false;
+    }
+    if (kind === 'resonance') {
+      f.buffered = null;
+      return this.startWardenFold(f);
+    }
     if (kind === 'cycle') {
       const order = f.config.weaponOrder!;
       if (order.length < 2) { f.buffered = null; return false; }
@@ -2150,6 +2221,11 @@ export class ArenaWorld {
       if (f.kit.resolveLightMove) {
         const prevComboIndex = f.comboIndex;
         const resolved = f.kit.resolveLightMove(prevComboIndex, f.weaponState);
+        // Empty-magazine attacks can resolve to a reload. Leave that choice to the player.
+        if (!f.buffered.manual && resolved.move.slot !== 'light') {
+          f.buffered = null;
+          return false;
+        }
         const nextStep =
           resolved.comboStep ?? (resolved.nextComboIndex === 0 ? prevComboIndex + 1 : resolved.nextComboIndex);
         const started = this.tryStartMove(f, resolved.move, inp);
@@ -2412,6 +2488,7 @@ export class ArenaWorld {
       f.activeMove = null;
     }
     if (next === 'hitstun' || next === 'stagger' || next === 'dead') {
+      f.foldCast = undefined;
       f.comboIndex = 0;
       f.comboStep = 0;
       f.comboResetTimer = 0;

@@ -1,5 +1,5 @@
 /** Square navigation cells; dimensions below are cells, not metre-sized rooms. */
-export const CELL = 1.5;
+export const CELL = 3;
 export const PORT = 3;
 export type ExplorationMode = 'world' | 'hollow';
 type Point = { x: number; z: number };
@@ -96,11 +96,12 @@ export type TerrainPiece = {
   depth: number;
   main: boolean;
 };
-export type Resident = Point & { id: string; weapon: string; champion: boolean };
+export type Resident = Point & { id: string; weapon: string; champion: boolean; humanoid: boolean };
+export const MAX_ENCOUNTER_HUMANOIDS = 2;
 export type Marker = Point & { kind: 'event' | 'exit' | 'return' };
 export type ExplorationEffect = 'none' | 'heal' | 'descend' | 'complete' | 'warp';
 export const metres = (p: Point): Point => ({ x: p.x * CELL, z: p.z * CELL });
-const weapons = ['one_handed_sword', 'scythe', 'ejector_katana', 'gunblade'];
+const humanoidWeapons = ['one_handed_sword', 'scythe', 'ejector_katana', 'gunblade'];
 
 export class ExplorationFloor {
   readonly pieces: TerrainPiece[] = [];
@@ -303,18 +304,29 @@ export class ExplorationFloor {
         Math.hypot(p.x - center.x, p.z - center.z) < middle - 1 &&
         Math.abs(p.x - center.x) + Math.abs(p.z - center.z) > 1,
     );
+    const bell = event && this.floor === 5;
+    const military = t.name === '巡防长廊' || t.name === '狭长岗室' || t.name === '石柱哨所';
+    let humanoids = 0;
     const populate = (champion: boolean) => {
       const index = this.int(0, candidates.length - 1);
       const p = candidates.splice(index, 1)[0] ?? center;
+      // Reserve the bell's two humanoid places for its wardens. Species and kit share one roll
+      // so changing the mix doesn't change the map or the encounter headcounts for a seed.
+      const draw = this.roll();
+      const humanChance = bell || humanoids >= MAX_ENCOUNTER_HUMANOIDS ? 0 : military ? 0.60 : 0.24;
+      const humanoid = champion || draw < humanChance;
+      if (humanoid) humanoids++;
+      const speciesRoll = (draw - humanChance) / (1 - humanChance);
       this.residents.push({
         ...metres(p),
         id: 'f' + this.floor + '-p' + piece.order + '-' + this.residents.length,
-        weapon: weapons[this.int(0, weapons.length - 1)]!,
-        champion,
+        weapon: humanoid ? humanoidWeapons[Math.floor((champion ? draw : draw / humanChance) * humanoidWeapons.length)]!
+          : speciesRoll < 0.70 ? 'shale_crawler' : 'lantern_moth',
+        champion, humanoid,
       });
     };
     for (let i = 0; i < group; i++) populate(false);
-    if (event && this.floor === 5) {
+    if (bell) {
       populate(true);
       populate(true);
     }

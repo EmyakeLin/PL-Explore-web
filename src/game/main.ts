@@ -829,6 +829,9 @@ function loop(now: number): void {
     }
     if (equipmentHud.open) equipmentHud.draw();
     else if (canOpenEquipment()) equipmentHud.drawButton(!!expedition);
+    const cursor = equipmentHud.open || expeditionHud.map || expeditionHud.menu ||
+      (expedition && expedition.state !== 'playing') ? 'menu' : expedition ? 'explore' : 'arena';
+    if (glCanvas!.dataset.cursor !== cursor) glCanvas!.dataset.cursor = cursor;
   }
 
   requestAnimationFrame(loop);
