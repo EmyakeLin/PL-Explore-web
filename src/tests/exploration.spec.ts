@@ -83,10 +83,34 @@ describe('连续探索楼层', () => {
       run.step(1 / 60);
       const foes = run.world.getSnapshots().slice(1);
       expect(foes.filter(f => !getCreatureProfile(f.weaponId))).toHaveLength(2);
-      expect(foes.find(f => f.weaponId === 'shale_crawler')).toMatchObject({ maxHp: 34, maxShield: 0, maxArmor: 0 });
-      expect(foes.find(f => f.weaponId === 'lantern_moth')).toMatchObject({ maxHp: 22, maxShield: 0, maxArmor: 0 });
-      expect(foes.find(f => f.name === '巡守')).toMatchObject({ maxHp: 65, level: 1 });
+      for (const id of ['shale_crawler', 'lantern_moth']) {
+        const profile = getCreatureProfile(id)!;
+        expect(foes.find(f => f.weaponId === id)).toMatchObject({ maxHp: profile.hp, maxShield: 0, maxArmor: profile.armor });
+      }
+      expect(foes.find(f => f.name === '巡守')).toMatchObject({ maxHp: 100, level: 1 });
       expect(run.world.setWeaponOrder(run.world.getSnapshots()[0]!.id, ['ejector_katana', 'shale_crawler'])).toBe(false);
+    } finally {
+      run.dispose();
+    }
+  });
+  it('近距离激活浮灯蛾时，它先向外飞，再停下来发射灯粉弹', () => {
+    const run = new ExpeditionRun('world', 42, DEFAULT_MATCH_PRESET.fighters[0]!, () => ({
+      kind: 'player', update: f => rest(f.yaw),
+    }));
+    try {
+      const moth = run.floor.residents.find(r => r.weapon === 'lantern_moth')!;
+      for (const other of run.floor.residents) if (other !== moth) run.floor.defeat(other.id);
+      moth.x = 0;
+      moth.z = 2;
+      let fired = false, distanceAtWindup = 0;
+      for (let i = 0; i < 240 && !fired; i++) {
+        const frame = run.step(1 / 60);
+        const actor = frame.fighters.find(f => f.id === moth.id);
+        if (!distanceAtWindup && actor?.activeMove) distanceAtWindup = Math.hypot(actor.x, actor.z);
+        fired = frame.projectiles.length > 0;
+      }
+      expect(distanceAtWindup).toBeGreaterThan(2.3);
+      expect(fired).toBe(true);
     } finally {
       run.dispose();
     }
@@ -109,6 +133,36 @@ describe('连续探索楼层', () => {
         expect(patrol.resonanceCharges).toBe(0);
         expect(frame.callouts.some(c => c.text.includes('空间折跃'))).toBe(false);
       }
+    } finally {
+      world.dispose();
+    }
+  });
+  it.each(['shale_crawler', 'lantern_moth', 'patrol'])('一级弹射刀的两次普通出手无法击倒满状态 %s', id => {
+    const world = new ArenaWorld();
+    const [hero, enemy] = DEFAULT_MATCH_PRESET.fighters;
+    let swings = 0, contacts = 0;
+    try {
+      world.spawnFighter({ ...hero!, spawn: { x: 0, z: 5, yaw: 0 } }, {
+        kind: 'player', update: (self, all) => {
+          const dz = all[1]!.z - self.z;
+          const input = rest(self.yaw);
+          input.hasAim = true;
+          input.aimYaw = dz >= 0 ? 0 : Math.PI;
+          input.moveZ = Math.abs(dz) > 1.4 ? Math.sign(dz) : 0;
+          input.lightPressed = swings < 2 && Math.abs(dz) < 1.65 && self.state !== 'attack';
+          if (input.lightPressed) swings++;
+          return input;
+        },
+      });
+      world.spawnFighter({ ...enemy!, weaponId: id === 'patrol' ? 'one_handed_sword' : id,
+        encounterRole: id === 'patrol' ? 'patrol' : undefined, spawn: { x: 0, z: 6.6, yaw: 0 } }, {
+        kind: 'ai', update: self => rest(self.yaw),
+      });
+      for (let i = 0; i < 240; i++) contacts = world.step(1 / 60).matchStats.hitsLanded;
+      const target = world.getSnapshots()[1]!;
+      expect(contacts).toBeGreaterThanOrEqual(2);
+      expect(target.hp).toBeGreaterThan(0);
+      expect(target.hp).toBeLessThan(target.maxHp);
     } finally {
       world.dispose();
     }

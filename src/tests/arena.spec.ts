@@ -704,13 +704,13 @@ describe('Octagon Arena Multi-Fighter Data-Driven Engine', () => {
     expect(liveIntents).toBe(0);
   });
 
-  it('常态双向拼刀：双方同时在近战交锋段出招必然拼刀，败方持退势预备自动闪避保命', () => {
+  it('手动普攻拼刀吃败时，退势预备不能替玩家取消这次出手', () => {
     const world = new ArenaWorld(8.4);
     let pEvaded = false;
     let pSwung = false;
     let eSwung = false;
 
-    // 玩家先闪避蓄存「退势预备」，随后轻击迎撞对手大招 -> 拼刀吃败但靠退势预备自动急闪脱险！
+    // 玩家先闪避蓄存「退势预备」，随后手动轻击迎撞对手。
     world.spawnFighter(
       {
         id: 'p1',
@@ -760,16 +760,21 @@ describe('Octagon Arena Multi-Fighter Data-Driven Engine', () => {
     );
 
     let clashes = 0;
-    let prepSaves = 0;
+    let lostClash = false;
     for (let i = 0; i < 120; i++) {
       const out = world.step(1 / 60);
       clashes = out.matchStats.clashes;
-      prepSaves = out.matchStats.prepSaves;
-      if (clashes >= 1 && prepSaves >= 1) break;
+      if (clashes >= 1) {
+        const player = out.fighters[0]!;
+        lostClash = player.state === 'hitstun' || player.state === 'stagger';
+        expect(out.matchStats.prepSaves).toBe(0);
+        expect(player.preparations.some(p => p.id === 'evade_poise')).toBe(true);
+        break;
+      }
     }
 
     expect(clashes).toBeGreaterThanOrEqual(1);
-    expect(prepSaves).toBeGreaterThanOrEqual(1);
+    expect(lostClash).toBe(true);
   });
 
   it('对照实验：重招迫退未命中 → 冲刺斩亮旧招残影并破防 vs 轻招从容闪开 → 同招无残影被稳架', () => {

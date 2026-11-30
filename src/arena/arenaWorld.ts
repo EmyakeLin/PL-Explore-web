@@ -196,6 +196,8 @@ interface FighterRuntime {
   hitstunDuration: number;
 
   activeMove: CombatMoveDef | null;
+  /** The current attack or evade belongs to a player order, including its recovery. */
+  playerAction: boolean;
   endPatchApplied: boolean;
   telegraphTriggered: boolean;
   clankedThisMove: boolean;
@@ -550,9 +552,9 @@ export class ArenaWorld {
     const creature = getCreatureProfile(kit.weaponId);
     if (creature) {
       stats = { ...stats, maxHp: creature.hp, maxPoise: creature.poise, moveSpeed: creature.speed,
-        maxShield: 0, shieldRegenRate: 0, maxArmor: 0 };
+        maxShield: 0, shieldRegenRate: 0, maxArmor: creature.armor };
     } else if (config.encounterRole === 'patrol') {
-      stats = { ...stats, maxHp: 65, maxPoise: 56, maxShield: 16, shieldRegenRate: 0, maxArmor: 0,
+      stats = { ...stats, maxPoise: 56, maxShield: 16, shieldRegenRate: 0, maxArmor: 24,
         moveSpeed: 2.75, attackPower: stats.attackPower * 0.65, balancePower: stats.balancePower * 0.65 };
     }
     const weaponState: WeaponBlackboard = { ...kit.initialWeaponState };
@@ -610,6 +612,7 @@ export class ArenaWorld {
       stateTime: 0,
       hitstunDuration: 0,
       activeMove: null,
+      playerAction: false,
       endPatchApplied: false,
       telegraphTriggered: false,
       clankedThisMove: false,
@@ -730,7 +733,7 @@ export class ArenaWorld {
       guardIntegrity: f.guardIntegrity,
       weaponInPosition: f.weaponInPosition,
       weaponWeight: f.kit.weight,
-      hasFrontalDefense: !getCreatureProfile(f.kit.weaponId) && (f.config.encounterRole !== 'patrol' || f.state === 'guard'),
+      hasFrontalDefense: !f.playerAction && !getCreatureProfile(f.kit.weaponId) && (f.config.encounterRole !== 'patrol' || f.state === 'guard'),
       isGuarding: f.state === 'guard',
       recoveryRemaining: f.recoveryRemaining,
       isStaggered: f.state === 'stagger',
@@ -1165,7 +1168,9 @@ export class ArenaWorld {
         const original = finalPose;
         const finished = frames[k + 1]?.before.fighters[actorIndex] ?? ending.fighters[actorIndex]!;
         const slot = finished.activeMove?.id === goal.move ? finished.activeMove.slot : undefined;
-        if (slot && original) {
+        // Recorded player orders already pass through their real buffer and response delay.
+        // Only reproduce an automatic finisher here, preserving ownership on manual follow-ups.
+        if (slot && original && !finished.playerAction) {
           const cmd = rest(original.yaw);
           cmd.hasAim = true;
           cmd.instinct = true;
@@ -1490,7 +1495,7 @@ export class ArenaWorld {
     return this.fighters.map((f, index) => {
       const command = raw[index]!;
       const cmd = command.validUntil !== undefined && command.validUntil < this.worldTime ? rest(f.yaw) : command;
-      if (!f.controller.useInstinct || direct(cmd) || f.defenseAction || f.buffered?.manual || this.winnerTeam !== null || f.state === 'dead') return cmd;
+      if (!f.controller.useInstinct || direct(cmd) || f.playerAction || f.defenseAction || f.buffered?.manual || this.winnerTeam !== null || f.state === 'dead') return cmd;
       const open = !f.activeMove || f.moveTime >= Math.min(f.activeMove.comboCancelAt, f.activeMove.evadeCancelAt);
       const visible = this.observationAt(this.worldTime - Math.max(0.06, 0.22 - 0.006 * f.stats.attributes.perception));
       const event = [f.state, open, ...(visible?.fighters.filter(g => g.config.team !== f.config.team)
@@ -1769,6 +1774,8 @@ export class ArenaWorld {
   }
 
   private updateFighter(f: FighterRuntime, inp: FighterInput, dt: number, fxDt: number, rawDt: number): void {
+    // Planning branches can supply reference inputs directly, bypassing chooseInputs.
+    if (f.playerAction && inp.instinct) inp = rest(f.yaw);
     if (f.hpTrail > f.hp) {
       f.hpTrail = Math.max(f.hp, f.hpTrail - fxDt * 42);
     } else {
@@ -2291,6 +2298,7 @@ export class ArenaWorld {
     });
 
     this.enterState(f, 'evade');
+    f.playerAction = f.config.controllerKind === 'player' && !inp.instinct;
     if (defense) {
       f.defenseAction = 'evade';
       f.defenseEnergy = 0;
@@ -2345,6 +2353,7 @@ export class ArenaWorld {
     f.moveTimePrev = 0;
     f.hitRegistry.clear();
     this.enterState(f, 'attack');
+    f.playerAction = f.config.controllerKind === 'player' && !inp.instinct;
     return true;
   }
 
@@ -2473,7 +2482,14 @@ export class ArenaWorld {
     }
   }
 
+  private canAutoEvade(f: FighterRuntime): boolean {
+    if (f.config.controllerKind === 'player' && (f.playerAction || f.buffered?.manual ||
+        f.defenseAction || (f.previousInput && !f.previousInput.instinct && direct(f.previousInput)))) return false;
+    return f.preparations.some(p => p.id === 'evade_poise' && p.remaining > 0);
+  }
+
   private enterState(f: FighterRuntime, next: FighterStateKind): void {
+    f.playerAction = false;
     if ((f.state === 'attack' && next !== 'attack') || (f.state === 'evade' && next !== 'evade')) this.endCooldown(f);
     if (next !== 'guard') f.manualGuard = false;
     if (next !== 'evade') f.manualEvade = false;
@@ -3506,7 +3522,7 @@ export class ArenaWorld {
             const winDirZ = clash.outcome === 'attacker_wins' ? dirZ : -dirZ;
 
             // 拼刀吃败时的「退势预备」保命检查：有预备则借力快速闪开！
-            if (loser.preparations.some((p) => p.id === 'evade_poise' && p.remaining > 0)) {
+            if (this.canAutoEvade(loser)) {
               this.consumePreparation(loser, 'evade_poise');
               loser.clashChainCount = 0;
               loser.clashChainTimer = 0;
@@ -3776,7 +3792,7 @@ export class ArenaWorld {
           const canReactiveSave =
             target.state !== 'stagger' &&
             this.freedom(target) > 0.45 &&
-            target.preparations.some((p) => p.id === 'evade_poise' && p.remaining > 0);
+            this.canAutoEvade(target);
           if (canReactiveSave) {
             this.consumePreparation(target, 'evade_poise');
             target.invulnTimer = 0.24;

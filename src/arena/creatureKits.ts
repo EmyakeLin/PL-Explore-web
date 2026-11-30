@@ -9,19 +9,22 @@ export interface CreatureProfile {
   id: CreatureId;
   name: string;
   hp: number;
+  armor: number;
   poise: number;
   speed: number;
   /** Distance at which the animal commits to its attack. */
   attackRange: number;
+  /** Retreat between shots when an opponent closes inside this distance. */
+  keepDistance?: number;
   /** Minimum game-time seconds between the starts of two attacks. */
   interval: number;
 }
 
 const crawler: CreatureProfile = {
-  id: 'shale_crawler', name: '灰壳爬虫', hp: 34, poise: 24, speed: 2.35, attackRange: 2, interval: 2.2,
+  id: 'shale_crawler', name: '灰壳爬虫', hp: 124, armor: 32, poise: 54, speed: 2.35, attackRange: 2, interval: 2.2,
 };
 const moth: CreatureProfile = {
-  id: 'lantern_moth', name: '浮灯蛾', hp: 22, poise: 16, speed: 1.75, attackRange: 5.8, interval: 3.1,
+  id: 'lantern_moth', name: '浮灯蛾', hp: 88, armor: 0, poise: 34, speed: 1.75, attackRange: 5.8, keepDistance: 3.8, interval: 3.1,
 };
 const profiles = new Map<string, CreatureProfile>([crawler, moth].map(profile => [profile.id, profile]));
 

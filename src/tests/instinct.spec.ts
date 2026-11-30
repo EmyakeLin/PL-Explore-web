@@ -18,6 +18,50 @@ function manualArena(command: (self: FighterSnapshot, t: number) => Partial<Figh
 }
 
 describe('武者本能与接管', () => {
+  it.each(['skill', 'ultimate'] as const)('手动 %s 在背后来弹时承伤，直到收招都不接受自动急闪', (slot) => {
+    const world = new ArenaWorld();
+    let fired = false, shot = false, hitDuringCast = false;
+    let duration = 0, latestMoveTime = 0;
+    try {
+      world.spawnFighter(fighter('hero', 0, 0), {
+        kind: 'player', useInstinct: true,
+        update: self => {
+          const input = rest(self.yaw);
+          if (!fired && world.elapsedWorldTime >= 0.8) {
+            fired = true;
+            input[slot === 'skill' ? 'skillPressed' : 'ultimatePressed'] = true;
+          } else if (self.activeMove?.slot === slot) {
+            // Exercise an automatic cancel on every frame, including the first legal cancel frame.
+            input.instinct = true;
+            input.evadePressed = true;
+          } else input.holdInstinct = !fired;
+          return input;
+        },
+      });
+      world.spawnFighter({ ...fighter('moth', 1, -1.1), weaponId: 'lantern_moth', spawn: { x: 0, z: -1.1, yaw: 0 } }, {
+        kind: 'ai', update: self => {
+          const input = { ...rest(self.yaw), lightPressed: !shot };
+          shot = true;
+          return input;
+        },
+      });
+      for (let i = 0; i < 250; i++) {
+        const frame = world.step(1 / 60), hero = frame.fighters[0]!;
+        if (hero.activeMove?.slot === slot) {
+          duration = hero.activeMove.kinematic.dur;
+          latestMoveTime = hero.moveTime;
+          if (hero.shield < hero.maxShield && frame.matchStats.hitsTaken > 0) hitDuringCast = true;
+        } else if (duration) {
+          expect(hero.state).toBe('idle');
+          break;
+        }
+      }
+      expect(hitDuringCast).toBe(true);
+      expect(latestMoveTime).toBeGreaterThanOrEqual(duration - 0.02);
+    } finally {
+      world.dispose();
+    }
+  });
   it('玩家本能只规划普攻与基础移动防御，终结技保留到玩家下令', () => {
     let finish = false;
     const world = manualArena(() => ({ ultimatePressed: finish }));

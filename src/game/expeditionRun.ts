@@ -64,6 +64,9 @@ export class ExpeditionRun {
           else if (r.champion && attacks % 3 === 0 && self.skillCd <= 0) input.skillPressed = true;
           else input.lightPressed = true;
           nextAttack = now + interval;
+        } else if (profile?.keepDistance && distance > 0 && distance < profile.keepDistance) {
+          input.moveX = (self.x - target.x) / distance;
+          input.moveZ = (self.z - target.z) / distance;
         } else if (r.humanoid && attacks > 0 && now > nextAttack - 0.45) {
           input.guardHeld = true;
         }
