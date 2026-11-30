@@ -27,6 +27,7 @@ import {
   type PlayerPointerState,
 } from '../arena/index.js';
 import { getWeaponKit, listWeaponKits } from '../arena/weaponRegistry.js';
+import { getWeaponDefense } from '../arena/weaponSkills.js';
 import type { ScreenProjection } from '../render/arenaRenderer.js';
 import { clamp01 } from '../render/swingRig.js';
 import type { MatchPreset } from './matchPresets.js';
@@ -779,9 +780,9 @@ export class GameHudCanvas {
     featuredEnemy: FighterSnapshot | null,
   ): void {
     const ctx = this.ctx;
-    const baseX = 34;
-    const baseY = this.height - 102;
-    const barW = Math.min(276, this.width * 0.26);
+    const baseX = this.width < 700 ? 16 : 34;
+    const baseY = this.height - 148;
+    const barW = Math.min(276, Math.max(170, this.width * 0.26));
 
     // 铭牌 + 武器姿态徽标
     ctx.textAlign = 'left';
@@ -790,7 +791,7 @@ export class GameHudCanvas {
 
     ctx.font = '700 12px "Microsoft YaHei", sans-serif';
     ctx.textAlign = 'right';
-    const badgeText = player.weaponStateBadge ? player.weaponStateBadge.label : player.weaponName;
+    const badgeText = player.weaponStateBadge?.label ?? player.weaponName;
     drawCrispText(
       ctx,
       badgeText,
@@ -869,7 +870,7 @@ export class GameHudCanvas {
     ctx.fillStyle = 'rgba(254, 243, 199, 0.92)';
     ctx.fillText(`衡 ${Math.ceil(player.poise)}/${player.maxPoise}`, baseX + bpW - 2, bpY + 4.8);
 
-    // 4. 三个技能菱形（仅在可触发蓄力/连携强化或敌方已入破势死谷时外框亮起金光）
+    // 特攻与战技使用冷却；守备和终结技在下方直接显示能量。
     const bt = frame.bulletTimePreview;
     const hasReactive = player.preparations.some((p) => p.reactive && p.remaining > 0);
     const hasOffPrep = player.preparations.some((p) => !p.reactive && p.remaining > 0);
@@ -881,7 +882,6 @@ export class GameHudCanvas {
     const badgeY = baseY + 18;
     const badgeX1 = baseX + barW + 34;
     const badgeX2 = badgeX1 + 54;
-    const badgeX3 = badgeX2 + 54;
 
     this.drawSkillDiamond(
       badgeX1,
@@ -903,16 +903,6 @@ export class GameHudCanvas {
       '#5be6ff',
       Boolean((bt && bt.skill.instinctChoice) || hasOffPrep || enemyInShatter),
     );
-    this.drawSkillDiamond(
-      badgeX3,
-      badgeY,
-      'R',
-      player.ultimateMoveLabel,
-      player.ultimateCd,
-      player.ultimateMaxCd,
-      '#ff595e',
-      Boolean((bt && bt.ultimate.instinctChoice) || hasOffPrep || enemyInShatter),
-    );
 
     // 状态提示行：简明扼要，只保留玩家一看就懂的状态
     ctx.textAlign = 'left';
@@ -932,6 +922,47 @@ export class GameHudCanvas {
       ctx.font = '600 11px "Microsoft YaHei", sans-serif';
       drawCrispText(ctx, '武者本能', baseX + 2, bpY + 21, '#cbd5e1', 2.8);
     }
+
+    if (player.defenseEnergy !== undefined) {
+      const recovery = getWeaponDefense(player.defenseRecoveryWeaponId ?? player.weaponId);
+      const trigger = recovery.recoveryOn;
+      const recoveryLabel = recovery.recoveryPerSecond === 0 && trigger
+        ? ({ manualGuard: '格挡', manualEvade: '闪避', light: '普攻' }[trigger.event] + ' +' + trigger.amount)
+        : '';
+      const phaseLabel = { ready: '就绪', waiting: '待反击', active: '执行中', recovering: recoveryLabel }[player.defensePhase];
+      this.drawEnergyMeter(baseX, baseY + 79, barW, 'Space  ' + player.defenseLabel, phaseLabel, player.defenseEnergy, '#72dcd0');
+    }
+    // 已保存的旧回放帧仅存有终结技剩余秒数。
+    const ultimate = player.ultimateEnergy ?? 100 * (1 - player.ultimateCd / Math.max(.01, player.ultimateMaxCd));
+    const ultimateStatus = ultimate >= 100 ? '就绪' : player.activeMove?.slot === 'ultimate' ? '执行中'
+      : (player.ultimateRecoverySec ?? player.ultimateMaxCd) + ' 秒基础';
+    this.drawEnergyMeter(baseX, baseY + 107, barW, 'E  ' + player.ultimateMoveLabel, ultimateStatus, ultimate, '#ffd08b');
+    if (player.weaponOrder?.length > 1) {
+      ctx.textAlign = 'left';
+      ctx.font = '600 11px "Microsoft YaHei", sans-serif';
+      drawCrispText(ctx, '中键 / B  切武器   ' + player.weaponName + '   ' + (player.weaponOrder.indexOf(player.weaponId) + 1) + '/' + player.weaponOrder.length,
+        baseX, baseY + 134, '#cbd5e1', 2.8);
+    }
+  }
+
+  private drawEnergyMeter(x: number, y: number, w: number, label: string, state: string, energy: number, color: string) {
+    const ctx = this.ctx, value = 100 * clamp01(energy / 100);
+    ctx.font = '600 11px "Microsoft YaHei", sans-serif';
+    ctx.textAlign = 'left';
+    const readout = (state ? state + '  ' : '') + Math.floor(value) + '/100';
+    const textW = Math.max(44, w - ctx.measureText(readout).width - 12);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x, y - 16, textW, 20);
+    ctx.clip();
+    drawCrispText(ctx, label, x, y - 2, color, 2.5);
+    ctx.restore();
+    ctx.textAlign = 'right';
+    drawCrispText(ctx, readout, x + w, y - 2, '#e4eaf0', 2.5);
+    ctx.fillStyle = '#12202b';
+    ctx.fillRect(x, y + 2, w, 5);
+    ctx.fillStyle = color;
+    ctx.fillRect(x, y + 2, w * value / 100, 4);
   }
 
   private drawSkillDiamond(
@@ -1716,8 +1747,8 @@ export class GameHudCanvas {
 
   private drawCornerControls(frame: ArenaFrameOutput): void {
     const ctx = this.ctx;
-    const rx = this.width - 34;
-    const by = this.height - 32;
+    const rx = this.width - 24;
+    const by = this.width >= 820 ? this.height - 25 : Math.min(294, this.height * .49);
 
     const pillW = 148;
     const pillX = rx - pillW;
@@ -1734,7 +1765,7 @@ export class GameHudCanvas {
     ctx.font = '700 11px "Microsoft YaHei", sans-serif';
     drawCrispText(
       ctx,
-      frame.bulletTimeActive ? '[E / Tab] 子弹时间：开' : '[E / Tab] 子弹时间',
+      frame.bulletTimeActive ? '[R] 子弹时间 · 开' : '[R] 子弹时间',
       rx - 10,
       pillY + 14.5,
       frame.bulletTimeActive ? '#7de8ff' : '#e2e8f0',
@@ -1743,8 +1774,9 @@ export class GameHudCanvas {
 
     ctx.font = '600 11px "Segoe UI", "Microsoft YaHei", sans-serif';
     ctx.textAlign = 'right';
-    drawCrispText(ctx, 'WASD 移动  ·  左键 普攻  ·  右键 特攻  ·  Q 战技  ·  R 大招', rx, by - 22, '#e2e8f0', 2.8);
-    drawCrispText(ctx, 'C 切弹  ·  X 换弹  ·  Space/Shift 闪避  ·  F 格挡  ·  V 按住留手  ·  Enter 开新局', rx, by - 4, '#e2e8f0', 2.8);
+    drawCrispText(ctx, 'WASD 移动   左键/J 普攻   右键/K 特攻   Q 战技   E 终结技', rx, by - 22, '#e2e8f0', 2.8);
+    drawCrispText(ctx, 'Shift 闪避   F 格挡   Space 守备   Tab 共鸣（预留）', rx, by - 6, '#e2e8f0', 2.8);
+    drawCrispText(ctx, '中键/B 切武器   C 切弹   X 换弹   V 留手', rx, by + 10, '#cbd5e1', 2.8);
   }
 
   private drawFloatingCallouts(

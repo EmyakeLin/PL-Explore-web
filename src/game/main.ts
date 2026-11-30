@@ -25,6 +25,7 @@ import {
   type FighterController,
 } from '../arena/index.js';
 import { ExpeditionRun } from './expeditionRun.js';
+import { EquipmentHud } from './equipmentHud.js';
 import { ExpeditionHud } from './expeditionHud.js';
 import type { ExplorationMode } from './exploration.js';
 import { ArenaRenderer } from '../render/arenaRenderer.js';
@@ -51,6 +52,7 @@ if (!glCanvas || !hudCanvas) {
 const renderer = new ArenaRenderer(glCanvas);
 const hud = new GameHudCanvas(hudCanvas);
 const expeditionHud = new ExpeditionHud(hudCanvas);
+const equipmentHud = new EquipmentHud(hudCanvas);
 let expedition: ExpeditionRun | undefined;
 const replay = new MatchReplayController();
 const exportStudio = new ReplayExportStudio({
@@ -70,6 +72,7 @@ let stageSelectOpen = false;
 let charSheetOpen = false;
 let currentStagePreset: MatchPreset = DEBUG_STAGE_PRESETS[0]!;
 let playerWeaponOverride: string | undefined;
+let playerWeaponOrder: string[] | undefined;
 let playerBuild: CharacterBuildConfig = buildArchetypeForLevel('balanced_agent', 1);
 let opponentLevelOverride = 1;
 let syncOpponentLevel = true;
@@ -79,6 +82,27 @@ let draggingScrubber = false;
 function getEffectivePlayerWeaponId(): string {
   if (playerWeaponOverride) return playerWeaponOverride;
   return currentStagePreset.fighters.find((f) => f.controllerKind === 'player')?.weaponId ?? 'ejector_katana';
+}
+
+function canOpenEquipment(): boolean {
+  return !stageSelectOpen && !charSheetOpen && !replay.isActive() && !exportStudio.isOpen()
+    && !expeditionHud.menu && !expeditionHud.map && (!expedition || expedition.state === 'playing');
+}
+
+function openEquipment(): void {
+  const hero = world?.getSnapshots().find(f => f.controllerKind === 'player');
+  if (!hero) return;
+  activePlayerController?.resetInput();
+  equipmentHud.show(hero.weaponOrder, hero.weaponId, hero);
+}
+
+function applyEquipment(order?: string[]): void {
+  if (!order?.length || !world) return;
+  const hero = world.getSnapshots().find(f => f.controllerKind === 'player');
+  if (!hero) return;
+  if (!world.setWeaponOrder(hero.id, order)) return;
+  playerWeaponOrder = order.slice();
+  playerWeaponOverride = order[0];
 }
 
 function getStageHudState(): DebugStageHudState {
@@ -161,6 +185,7 @@ function toggleHpLock(): void {
 }
 
 function toggleReplay(): void {
+  activePlayerController?.resetInput();
   if (exportStudio.isExporting()) return;
   if (exportStudio.isOpen()) {
     exportStudio.close();
@@ -179,6 +204,7 @@ function toggleReplay(): void {
 }
 
 function toggleStageSelect(): void {
+  activePlayerController?.resetInput();
   if (exportStudio.isExporting()) return;
   if (exportStudio.isOpen()) {
     exportStudio.close();
@@ -192,6 +218,7 @@ function toggleStageSelect(): void {
 }
 
 function toggleCharacterSheet(): void {
+  activePlayerController?.resetInput();
   if (exportStudio.isExporting()) return;
   if (exportStudio.isOpen()) {
     exportStudio.close();
@@ -265,6 +292,7 @@ function startMatch(preset: MatchPreset, overrideWeapon?: string): void {
   const nextWorld = new ArenaWorld(effectivePreset.arenaRadius);
   nextWorld.setHpLocked(hpLocked);
   for (const fighterCfg of effectivePreset.fighters) {
+    if (fighterCfg.controllerKind === 'player' && playerWeaponOrder) fighterCfg.weaponOrder = playerWeaponOrder.slice();
     const controller = createControllerForFighter(fighterCfg, effectivePreset);
     nextWorld.spawnFighter(fighterCfg, controller);
   }
@@ -272,6 +300,7 @@ function startMatch(preset: MatchPreset, overrideWeapon?: string): void {
 }
 
 function expeditionAction(action: string) {
+  if (action !== 'use') activePlayerController?.resetInput();
   if (action === 'menu' || action === 'close') {
     expeditionHud.menu = action === 'menu' && !expeditionHud.menu;
     expeditionHud.map = false;
@@ -292,6 +321,7 @@ function expeditionAction(action: string) {
   world?.dispose();
   const preset = clonePresetWithPlayerWeapon(currentStagePreset, getEffectivePlayerWeaponId(), {playerBuild});
   const hero = preset.fighters.find(f=>f.controllerKind==='player')!;
+  if (playerWeaponOrder) hero.weaponOrder = playerWeaponOrder.slice();
   const seed = crypto.getRandomValues(new Uint32Array(1))[0]!;
   expedition = new ExpeditionRun(action as ExplorationMode, seed, hero, ()=>createControllerForFighter(hero,preset));
   world = expedition.world;
@@ -308,10 +338,10 @@ function selectStageByIndex(idx: number): void {
     playerBuild = buildArchetypeForLevel(archId, presetPlayer.level);
     opponentLevelOverride = presetPlayer.level;
   }
-  playerWeaponOverride = undefined;
+  playerWeaponOverride = playerWeaponOrder?.[0];
   stageSelectOpen = false;
   charSheetOpen = false;
-  startMatch(preset);
+  startMatch(preset, playerWeaponOverride);
 }
 
 function seekScrubberAt(clientX: number): void {
@@ -332,6 +362,14 @@ glCanvas.addEventListener(
 
     const x = e.clientX;
     const y = e.clientY;
+
+    if (equipmentHud.open || (canOpenEquipment() && e.button === 0 && equipmentHud.buttonHit(x, y, !!expedition))) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (!equipmentHud.open) openEquipment();
+      else if (e.button === 0) applyEquipment(equipmentHud.pointer(x, y));
+      return;
+    }
 
     if (!stageSelectOpen && !charSheetOpen && !replay.isActive() && !exportStudio.isOpen()) {
       const hit = e.button === 0 ? expeditionHud.hit(x,y,expedition) : undefined;
@@ -439,6 +477,7 @@ glCanvas.addEventListener(
       for (const wb of targets.weaponButtons) {
         if (isPointInRect(x, y, wb.rect)) {
           playerWeaponOverride = wb.weaponId;
+          playerWeaponOrder = [wb.weaponId, ...(playerWeaponOrder ?? []).filter(id => id !== wb.weaponId)];
           stageSelectOpen = false;
           startMatch(currentStagePreset, playerWeaponOverride);
           return;
@@ -506,6 +545,7 @@ glCanvas.addEventListener(
     } else if (isPointInRect(x, y, targets.restartRect)) {
       replay.restartAndPlay();
     } else if (isPointInRect(x, y, targets.exportRect)) {
+      activePlayerController?.resetInput();
       exportStudio.open();
     } else if (isPointInRect(x, y, targets.exitRect)) {
       toggleReplay();
@@ -547,6 +587,16 @@ window.addEventListener(
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') {
         return;
       }
+    }
+
+    if (equipmentHud.open || (canOpenEquipment() && (e.code === 'KeyI' || e.code === 'F7'))) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (!e.repeat) {
+        if (equipmentHud.open) applyEquipment(equipmentHud.key(e.code));
+        else openEquipment();
+      }
+      return;
     }
 
     if (!exportStudio.isOpen() && !replay.isActive() && !charSheetOpen && !stageSelectOpen) {
@@ -679,6 +729,8 @@ window.addEventListener(
       e.preventDefault();
       e.stopImmediatePropagation();
       toggleReplay();
+    } else {
+      e.stopImmediatePropagation();
     }
   },
   { capture: true },
@@ -708,7 +760,7 @@ function loop(now: number): void {
     };
 
     if (expedition || expeditionHud.menu) {
-      const paused = expeditionHud.menu || expeditionHud.map || expedition?.state === 'complete' || expedition?.state === 'defeated';
+      const paused = equipmentHud.open || expeditionHud.menu || expeditionHud.map || expedition?.state === 'complete' || expedition?.state === 'defeated';
       const frame = paused && lastLiveFrame ? lastLiveFrame : expedition ? expedition.step(rawDt) : world.step(.001);
       lastLiveFrame = frame;
       renderer.setExpedition(expedition?.floor);
@@ -716,7 +768,7 @@ function loop(now: number): void {
       renderer.render(frame, rawDt, fxDt);
       hud.render(frame,ptr,(x,y,z)=>renderer.worldToScreen(x,y,z),rawDt,undefined,0,fxDt,undefined,{exportCleanHud:true});
       expeditionHud.draw(expedition,frame.fighters[0]);
-    } else if (stageSelectOpen || charSheetOpen) {
+    } else if (equipmentHud.open || stageSelectOpen || charSheetOpen) {
       const frozen = lastLiveFrame ?? world.step(0.001);
       lastLiveFrame = frozen;
       renderer.render(frozen, rawDt, 0);
@@ -775,6 +827,8 @@ function loop(now: number): void {
       );
       expeditionHud.draw();
     }
+    if (equipmentHud.open) equipmentHud.draw();
+    else if (canOpenEquipment()) equipmentHud.drawButton(!!expedition);
   }
 
   requestAnimationFrame(loop);

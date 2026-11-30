@@ -9,10 +9,9 @@
  * - 左键 / J：普攻连段
  * - 右键 / K：特殊攻击（special）
  * - Q / L：战技（skill）
- * - R：大招（ultimate）
- * - Space / Shift：闪避垫步
- * - F / 鼠标中键：格挡 / 完美弹反
- * - E / Tab：开关子弹时间
+ * - E：终结技；R：子弹时间；Tab：共鸣技能预留
+ * - Shift：基础闪避；F：基础格挡；Space：武器守备
+ * - 中键 / B：轮换装备；C：武器形态；X：装填
  * - Enter：开新局
  */
 
@@ -42,9 +41,11 @@ export class PlayerController implements FighterController {
   private pendingUltimate = false;
   private pendingEvade = false;
   private pendingBulletTimeToggle = false;
+  private pendingCycle = false;
   private pendingWeaponSwitch = false;
   private pendingWeaponReload = false;
-  private mouseMiddleGuard = false;
+  private pendingDefense = false;
+  private pendingResonance = false;
 
   readonly pointer: PlayerPointerState = {
     screenX: 0,
@@ -69,10 +70,9 @@ export class PlayerController implements FighterController {
 
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
-    window.addEventListener('blur', this.handleBlur);
+    window.addEventListener('blur', this.resetInput);
     this.targetEl.addEventListener('pointermove', this.handlePointerMove);
     this.targetEl.addEventListener('pointerdown', this.handlePointerDown);
-    window.addEventListener('pointerup', this.handlePointerUp);
     this.targetEl.addEventListener('contextmenu', this.handleContextMenu);
   }
 
@@ -80,9 +80,11 @@ export class PlayerController implements FighterController {
     e.preventDefault();
   };
 
-  private handleBlur = (): void => {
+  resetInput = (): void => {
     this.keys.clear();
-    this.mouseMiddleGuard = false;
+    this.pendingLight = this.pendingSpecial = this.pendingSkill = this.pendingUltimate = false;
+    this.pendingDefense = this.pendingResonance = this.pendingEvade = false;
+    this.pendingWeaponSwitch = this.pendingWeaponReload = this.pendingCycle = this.pendingBulletTimeToggle = false;
   };
 
   private handleKeyDown = (e: KeyboardEvent): void => {
@@ -100,16 +102,19 @@ export class PlayerController implements FighterController {
 
     const wasDown = this.keys.has(code);
     this.keys.add(code);
-    if (wasDown) return;
+    if (wasDown || e.repeat) return;
 
     if (code === 'KeyJ') this.pendingLight = true;
     else if (code === 'KeyK') this.pendingSpecial = true;
     else if (code === 'KeyQ' || code === 'KeyL') this.pendingSkill = true;
-    else if (code === 'KeyR') this.pendingUltimate = true;
+    else if (code === 'KeyE') this.pendingUltimate = true;
     else if (code === 'KeyC') this.pendingWeaponSwitch = true;
     else if (code === 'KeyX') this.pendingWeaponReload = true;
-    else if (code === 'Space' || code === 'ShiftLeft' || code === 'ShiftRight') this.pendingEvade = true;
-    else if (code === 'Tab' || code === 'KeyE') this.pendingBulletTimeToggle = true;
+    else if (code === 'KeyB') this.pendingCycle = true;
+    else if (code === 'Space') this.pendingDefense = true;
+    else if (code === 'Tab') this.pendingResonance = true;
+    else if (code === 'ShiftLeft' || code === 'ShiftRight') this.pendingEvade = true;
+    else if (code === 'KeyR') this.pendingBulletTimeToggle = true;
   };
 
   private handleKeyUp = (e: KeyboardEvent): void => {
@@ -132,15 +137,10 @@ export class PlayerController implements FighterController {
       this.pendingSpecial = true;
     } else if (e.button === 1) {
       e.preventDefault();
-      this.mouseMiddleGuard = true;
+      this.pendingCycle = true;
     }
   };
 
-  private handlePointerUp = (e: PointerEvent): void => {
-    if (e.button === 1) {
-      this.mouseMiddleGuard = false;
-    }
-  };
 
   update(self: FighterSnapshot, allFighters: readonly FighterSnapshot[]): FighterInput {
     const basis = this.getCameraBasisXZ();
@@ -193,7 +193,7 @@ export class PlayerController implements FighterController {
             this.pendingSkill ||
             this.pendingUltimate ||
             this.keys.has('KeyF') ||
-            this.mouseMiddleGuard;
+            this.pendingDefense;
           // 常规跑动拉开身位时允许顺着移动方向转身；进攻/架防/站定时干脆面向锁定目标
           const retreating =
             !anyActionInput &&
@@ -218,7 +218,10 @@ export class PlayerController implements FighterController {
       skillPressed: this.pendingSkill,
       ultimatePressed: this.pendingUltimate,
       evadePressed: this.pendingEvade,
-      guardHeld: this.keys.has('KeyF') || this.mouseMiddleGuard,
+      guardHeld: this.keys.has('KeyF'),
+      defensePressed: this.pendingDefense,
+      cycleWeaponPressed: this.pendingCycle,
+      resonancePressed: this.pendingResonance,
       bulletTimeToggle: this.pendingBulletTimeToggle,
       weaponSwitchPressed: this.pendingWeaponSwitch,
       weaponReloadPressed: this.pendingWeaponReload,
@@ -232,16 +235,16 @@ export class PlayerController implements FighterController {
     this.pendingBulletTimeToggle = false;
     this.pendingWeaponSwitch = false;
     this.pendingWeaponReload = false;
+    this.pendingCycle = this.pendingResonance = this.pendingDefense = false;
     return input;
   }
 
   dispose(): void {
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
-    window.removeEventListener('blur', this.handleBlur);
+    window.removeEventListener('blur', this.resetInput);
     this.targetEl.removeEventListener('pointermove', this.handlePointerMove);
     this.targetEl.removeEventListener('pointerdown', this.handlePointerDown);
-    window.removeEventListener('pointerup', this.handlePointerUp);
     this.targetEl.removeEventListener('contextmenu', this.handleContextMenu);
   }
 }

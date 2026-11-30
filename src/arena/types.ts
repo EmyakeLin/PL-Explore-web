@@ -26,7 +26,7 @@ export type FighterStateKind =
   | 'stagger'
   | 'dead';
 
-/** 通用 4 战斗指令槽位：左键普攻 / 右键特殊攻击 / Q 战技 / R 大招 */
+/** 通用 4 战斗指令槽位：左键普攻 / 右键特殊攻击 / Q 战技 / E 终结技 */
 export type MoveSlot = 'light' | 'special' | 'skill' | 'ultimate';
 
 /** 通用武器黑板状态（对齐 v0.2-draft Blackboard 约定，绝不写死角色特判） */
@@ -341,6 +341,7 @@ export interface EchoFlashInstance {
 }
 
 export interface CombatMoveDef {
+  ultimateGainOnHit?: number;
   id: string;
   name: string;
   slot: MoveSlot;
@@ -437,7 +438,7 @@ export interface WeaponCombatKit {
   resolveSpecialMove(state: Readonly<WeaponBlackboard>, comboStep?: number): CombatMoveDef;
   /** 根据当前武器状态动态解析 Q 键（战技）招式 */
   resolveSkillMove(state: Readonly<WeaponBlackboard>): CombatMoveDef;
-  /** 根据当前武器状态动态解析 R 键（大招）招式 */
+  /** 根据当前武器状态动态解析 E 键（终结技）招式 */
   resolveUltimateMove(state: Readonly<WeaponBlackboard>): CombatMoveDef;
   /** 可选：武器专属辅助指令（如 C 切换弹路 / X 显式装弹） */
   resolveUtilityMove?(kind: 'switch' | 'reload', state: Readonly<WeaponBlackboard>): CombatMoveDef | null;
@@ -458,6 +459,7 @@ export interface WeaponCombatKit {
 }
 
 export interface FighterConfig {
+  weaponOrder?: string[];
   id: string;
   name: string;
   team: number;
@@ -476,6 +478,9 @@ export interface FighterConfig {
 }
 
 export interface FighterInput {
+  defensePressed?: boolean;
+  cycleWeaponPressed?: boolean;
+  resonancePressed?: boolean;
   /** World-owned automatic action; manual input may replace it at the next legal transition. */
   instinct?: boolean;
   holdInstinct?: boolean;
@@ -488,7 +493,7 @@ export interface FighterInput {
   aimYaw: number;
   /** 是否有有效瞄准输入 */
   hasAim: boolean;
-  /** 瞬时触发指令：左键普攻 / 右键特殊攻击 / Q 战技 / R 大招 / 闪避 */
+  /** 瞬时触发指令：左键普攻 / 右键特殊攻击 / Q 战技 / E 终结技 / 闪避 */
   lightPressed: boolean;
   specialPressed: boolean;
   skillPressed: boolean;
@@ -504,6 +509,15 @@ export interface FighterInput {
 }
 
 export interface FighterSnapshot {
+  defenseEnergy: number;
+  ultimateEnergy: number;
+  defenseLabel: string;
+  defensePhase: 'ready' | 'waiting' | 'active' | 'recovering';
+  weaponOrder: string[];
+  stowedWeaponStates?: Record<string, WeaponBlackboard>;
+  defenseRecoveryWeaponId?: string;
+  ultimateRecoverySec?: number;
+  defenseRefundPending?: number;
   pendingCommand?: string;
   takeover?: { now: number; delayed: number; delaySec: number };
   id: string;

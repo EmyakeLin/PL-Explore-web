@@ -1,3 +1,4 @@
+import { BASIC_ULTIMATE_GAINS } from './energyRules.js';
 import leafModel from './continuationValue.json';
 import { eligibleIntents, direct, intent, marginalCredits, rest, type Choice } from './aiController.js';
 import * as THREE from 'three';
@@ -51,6 +52,7 @@ import {
   type WoundLevel,
 } from './types.js';
 import { getWeaponKit } from './weaponRegistry.js';
+import { getWeaponDefense, GLOBAL_COUNTER_CLASH, getCounterFollowup } from './weaponSkills.js';
 
 export const DEFAULT_ARENA_RADIUS = 8.4;
 
@@ -124,7 +126,7 @@ export function clampToOctagon(
 }
 
 interface BufferedAction {
-  kind: 'light' | 'special' | 'skill' | 'ultimate' | 'evade' | 'utility_switch' | 'utility_reload';
+  kind: 'light' | 'special' | 'skill' | 'ultimate' | 'evade' | 'utility_switch' | 'utility_reload' | 'defense' | 'cycle';
   ttl: number;
   manual?: boolean;
   expiresAt?: number;
@@ -205,7 +207,17 @@ interface FighterRuntime {
 
   specialCd: number;
   skillCd: number;
-  ultimateCd: number;
+  ultimateEnergy: number;
+  defenseEnergy: number;
+  defenseAction: 'waiting' | 'guard' | 'evade' | 'clash' | 'followup' | 'loss' | null;
+  defenseRemaining: number;
+  defenseRecoveryWeaponId: string;
+  ultimateRecoverySec: number;
+  defenseRefund: number;
+  cooldownOnEnd: { slot: 'skill' | 'special' | 'ultimate' | 'evade'; seconds: number } | null;
+  manualGuard: boolean;
+  manualEvade: boolean;
+  stowedWeaponStates: Record<string, WeaponBlackboard>;
   evadeCd: number;
   hitFlashTimer: number;
   hitstopTimer: number;
@@ -307,7 +319,9 @@ interface ProjectileRuntime {
   hitTargetIds: Set<string>;
 }
 
+type EnergyEffect = { fighterId: string; pool: 'defense' | 'ultimate'; points: number };
 interface DecisionFrame {
+  externalEnergy?: EnergyEffect[];
   before: ArenaWorld;
   raw: FighterInput[];
   dt: number;
@@ -361,6 +375,7 @@ export class ArenaWorld {
   private frameNo = 0;
   private branch = false;
   private history: DecisionFrame[] = [];
+  private externalEnergy: EnergyEffect[] = [];
   private suppressed = new Set<string>();
   private maskedMotion = new Map<string, { guard: boolean; x: number; z: number; previous: FighterInput }>();
   private strikes: Strike[] = [];
@@ -434,7 +449,47 @@ export class ArenaWorld {
     f.hp = f.hpTrail = Math.min(f.stats.maxHp, snapshot.hp);
     f.armor = snapshot.armor;
     f.woundLevel = snapshot.woundLevel;
+    this.equip(f, getWeaponKit(snapshot.weaponId));
+    f.config = { ...f.config, weaponOrder: [...snapshot.weaponOrder] };
     f.weaponState = { ...snapshot.weaponState };
+    f.stowedWeaponStates = { ...snapshot.stowedWeaponStates };
+    f.ultimateEnergy = snapshot.ultimateEnergy;
+    f.defenseEnergy = Math.min(100, snapshot.defenseEnergy + (snapshot.defenseRefundPending ?? 0));
+    f.defenseRecoveryWeaponId = snapshot.defenseRecoveryWeaponId ?? snapshot.weaponId;
+    f.ultimateRecoverySec = snapshot.ultimateRecoverySec ?? snapshot.ultimateMaxCd;
+    f.skillCd = snapshot.skillCd;
+    f.specialCd = snapshot.specialCd;
+    f.evadeCd = snapshot.evadeCd;
+  }
+
+  /** Apply an external energy effect. Returns the points accepted after action locks and the 100-point cap. */
+  addEnergy(fighterId: string, pool: 'defense' | 'ultimate', points: number): number {
+    const f = this.fighters.find(actor => actor.config.id === fighterId);
+    if (!f || !Number.isFinite(points) || points <= 0) return 0;
+    const added = this.gainEnergy(f, pool, points);
+    this.externalEnergy.push({ fighterId, pool, points });
+    if (added > 0) { this.planningJobs = []; this.reviewAt.clear(); }
+    return added;
+  }
+
+  /** Changing the order never interrupts an attack or changes the weapon in hand. */
+  setWeaponOrder(fighterId: string, ids: readonly string[]): boolean {
+    const f = this.fighters.find(c => c.config.id === fighterId);
+    if (!f || !ids.includes(f.kit.weaponId) || new Set(ids).size !== ids.length) return false;
+    try { ids.forEach(getWeaponKit); } catch { return false; }
+    f.config = { ...f.config, weaponOrder: [...ids] };
+    this.invalidateBranches();
+    return true;
+  }
+
+  private equip(f: FighterRuntime, kit: WeaponCombatKit): void {
+    f.stowedWeaponStates = { ...f.stowedWeaponStates, [f.kit.weaponId]: { ...f.weaponState } };
+    f.weaponState = { ...(f.stowedWeaponStates[kit.weaponId] ?? kit.initialWeaponState) };
+    f.kit = kit;
+    f.config = { ...f.config, weaponId: kit.weaponId };
+    f.stats = computeStatsForBuild({ level: f.stats.level, attributes: f.stats.attributes,
+      gearTier: f.config.build?.gearTier ?? f.config.gearTier }, kit.requiredStrength ?? 8);
+    f.comboIndex = f.comboStep = 0;
   }
 
   supplyTraveller() {
@@ -501,7 +556,7 @@ export class ArenaWorld {
     });
 
     this.fighters.push({
-      config,
+      config: { ...config, weaponOrder: [...new Set([...(config.weaponOrder ?? []), config.weaponId])] },
       startFrame: -1, nextDecision: 0, motionX: 0, motionZ: 0, choice: 'wait', choiceTarget: '', decisionEvent: '', alternatives: [], replyModels: [],
       takeover: { now: 0.5, delayed: 0.5, delaySec: 0.25 },
       stats,
@@ -556,7 +611,9 @@ export class ArenaWorld {
       evadeDirZ: Math.cos(config.spawn.yaw),
       specialCd: 0,
       skillCd: 0,
-      ultimateCd: 0,
+      ultimateEnergy: 100, defenseEnergy: 100, defenseAction: null, defenseRemaining: 0,
+      defenseRefund: 0, cooldownOnEnd: null, manualGuard: false, manualEvade: false,
+      stowedWeaponStates: {}, defenseRecoveryWeaponId: kit.weaponId, ultimateRecoverySec: kit.resolveUltimateMove(weaponState).cooldown,
       evadeCd: 0,
       hitFlashTimer: 0,
       hitstopTimer: 0,
@@ -842,16 +899,26 @@ export class ArenaWorld {
       moveTimePrev: f.moveTimePrev,
       weaponState: { ...f.weaponState },
       weaponStateBadge: f.kit.getStateBadge ? f.kit.getStateBadge(f.weaponState) : null,
-      specialCd: f.specialCd,
+      specialCd: f.cooldownOnEnd?.slot === 'special' ? f.cooldownOnEnd.seconds : f.specialCd,
       specialMaxCd: specialMove.cooldown,
       specialMoveLabel: shortMoveLabel(specialMove.name, '特攻'),
-      skillCd: f.skillCd,
+      skillCd: f.cooldownOnEnd?.slot === 'skill' ? f.cooldownOnEnd.seconds : f.skillCd,
       skillMaxCd: Number((skillMove.cooldown * f.stats.skillCooldownScale).toFixed(2)),
       skillMoveLabel: shortMoveLabel(skillMove.name, '战技'),
-      ultimateCd: f.ultimateCd,
-      ultimateMaxCd: Number((ultimateMove.cooldown * f.stats.skillCooldownScale).toFixed(2)),
+      ultimateCd: (100 - f.ultimateEnergy) * f.ultimateRecoverySec / 100,
+      defenseRecoveryWeaponId: f.defenseRecoveryWeaponId,
+      ultimateRecoverySec: f.ultimateRecoverySec,
+      defenseRefundPending: f.defenseRefund,
+      ultimateMaxCd: ultimateMove.cooldown,
+      ultimateEnergy: f.ultimateEnergy,
+      defenseEnergy: f.defenseEnergy,
+      defenseLabel: getWeaponDefense(f.kit.weaponId).label,
+      defensePhase: f.defenseAction === 'waiting' ? 'waiting' : f.defenseAction ? 'active' :
+        f.defenseEnergy >= 100 ? 'ready' : 'recovering',
+      weaponOrder: [...f.config.weaponOrder!],
+      stowedWeaponStates: Object.fromEntries(Object.entries(f.stowedWeaponStates).map(([id, state]) => [id, { ...state }])),
       ultimateMoveLabel: shortMoveLabel(ultimateMove.name, '大招'),
-      evadeCd: f.evadeCd,
+      evadeCd: f.cooldownOnEnd?.slot === 'evade' ? f.cooldownOnEnd.seconds : f.evadeCd,
       lockedTargetId: this.resolveLockedTargetId(f),
       bulletTimeActive: this.bulletTimeActive,
       hitFlashTimer: f.hitFlashTimer,
@@ -1065,8 +1132,13 @@ export class ArenaWorld {
     const timingSlack = 0.075;
     for (let k = first; k < frames.length || replay.worldTime < ending.worldTime + timingSlack; k++) {
       // Allow a displaced contact to land a few simulation ticks later with the same intent.
-      const h = frames[k] ?? { before: ending, raw: followThrough, dt: 1 / 60, fxDt: 1 / 60, rawDt: 1 / 60 };
+      const h: DecisionFrame = frames[k] ?? { before: ending, raw: followThrough, dt: 1 / 60, fxDt: 1 / 60, rawDt: 1 / 60 };
       yield;
+      // The first checkpoint already contains its external adjustments.
+      if (k !== first) for (const effect of h.externalEnergy ?? []) {
+        const fighter = replay.fighters.find(f => f.config.id === effect.fighterId);
+        if (fighter) replay.gainEnergy(fighter, effect.pool, effect.points);
+      }
       const before = replay.fighters.some(f => f.controller.useInstinct) ? replay.fork() : undefined;
       const inputs = replay.chooseInputs(h.raw, h.before, frames);
       // Probe the actual finishing command on its original beat; the normal cancellation
@@ -1249,7 +1321,7 @@ export class ArenaWorld {
     const choices: Choice[] = ['approach', 'retreat', 'wait', 'left', 'right', 'guardHeld', 'lightPressed'];
     if (self.specialCd <= 0) choices.push('specialPressed');
     if (self.skillCd <= 0) choices.push('skillPressed');
-    if (self.ultimateCd <= 0) choices.push('ultimatePressed');
+    if (self.ultimateEnergy >= 100) choices.push('ultimatePressed');
     if (self.evadeCd <= 0) choices.push('evadePressed','evadeRight','evadeBack');
     if (self.kit.resolveUtilityMove && self.specialCd <= 0) choices.push('weaponSwitchPressed', 'weaponReloadPressed');
     const horizon = Math.min(1.45, 0.56 + self.stats.attributes.intelligence * 0.038);
@@ -1393,7 +1465,7 @@ export class ArenaWorld {
     return this.fighters.map((f, index) => {
       const command = raw[index]!;
       const cmd = command.validUntil !== undefined && command.validUntil < this.worldTime ? rest(f.yaw) : command;
-      if (!f.controller.useInstinct || direct(cmd) || f.buffered?.manual || this.winnerTeam !== null || f.state === 'dead') return cmd;
+      if (!f.controller.useInstinct || direct(cmd) || f.defenseAction || f.buffered?.manual || this.winnerTeam !== null || f.state === 'dead') return cmd;
       const open = !f.activeMove || f.moveTime >= Math.min(f.activeMove.comboCancelAt, f.activeMove.evadeCancelAt);
       const visible = this.observationAt(this.worldTime - Math.max(0.06, 0.22 - 0.006 * f.stats.attributes.perception));
       const event = [f.state, open, ...(visible?.fighters.filter(g => g.config.team !== f.config.team)
@@ -1538,7 +1610,8 @@ export class ArenaWorld {
     this.advancePlanning(dt);
     const before = this.fork();
     const resolved = this.chooseInputs(raw);
-    this.history.push({ before, raw, dt, fxDt, rawDt: clampedRawDt });
+    this.history.push({ before, raw, dt, fxDt, rawDt: clampedRawDt,
+      externalEnergy: this.externalEnergy.length ? this.externalEnergy.splice(0) : undefined });
     while (this.history.length > 1500 || this.worldTime - this.history[0]!.before.worldTime > 10.5) this.history.shift();
     this.advanceCombat(resolved, dt, fxDt, clampedRawDt);
     this.resolveEchoes();
@@ -1680,6 +1753,15 @@ export class ArenaWorld {
     f.hitFlashTimer = Math.max(0, f.hitFlashTimer - fxDt);
     f.perfectEvadeFlash = Math.max(0, f.perfectEvadeFlash - fxDt);
 
+    if (f.state !== 'dead') {
+      if (f.cooldownOnEnd?.slot !== 'ultimate' && f.ultimateEnergy < 100) {
+        const seconds = f.ultimateRecoverySec;
+        this.gainEnergy(f, 'ultimate', 100 * dt / Math.max(0.001, seconds));
+      }
+      if (!f.defenseAction && f.defenseEnergy < 100) {
+        this.gainEnergy(f, 'defense', getWeaponDefense(f.defenseRecoveryWeaponId).recoveryPerSecond * dt);
+      }
+    }
     if (f.hitstopTimer > 0) {
       f.hitstopTimer = Math.max(0, f.hitstopTimer - fxDt);
       this.captureInputBuffer(f, inp);
@@ -1688,7 +1770,13 @@ export class ArenaWorld {
 
     f.specialCd = Math.max(0, f.specialCd - dt);
     f.skillCd = Math.max(0, f.skillCd - dt);
-    f.ultimateCd = Math.max(0, f.ultimateCd - dt);
+    if (f.defenseAction === 'waiting' || f.defenseAction === 'guard') {
+      f.defenseRemaining -= dt;
+      if (f.defenseRemaining <= 0) {
+        if (f.defenseAction === 'guard') this.enterState(f, 'idle');
+        else this.endDefense(f);
+      }
+    }
     f.evadeCd = Math.max(0, f.evadeCd - dt);
     f.parryWindowTimer = Math.max(0, f.parryWindowTimer - dt);
     f.invulnTimer = Math.max(0, f.invulnTimer - dt);
@@ -1806,10 +1894,11 @@ export class ArenaWorld {
     }
 
     if (f.state === 'evade') {
-      const evadeDur = 0.28;
+      const evadeDur = f.defenseAction === 'evade' ? getWeaponDefense(f.kit.weaponId).durationSec : 0.28;
       const speedCurve = Math.sin(clamp01(f.stateTime / evadeDur) * Math.PI * 0.85 + 0.15);
-      f.vx = f.evadeDirX * f.stats.evadeSpeed * speedCurve;
-      f.vz = f.evadeDirZ * f.stats.evadeSpeed * speedCurve;
+      const speed = f.stats.evadeSpeed * (f.defenseAction === 'evade' ? 1.3 : 1);
+      f.vx = f.evadeDirX * speed * speedCurve;
+      f.vz = f.evadeDirZ * speed * speedCurve;
       this.integratePosition(f, dt);
       if (inp.hasAim) {
         f.yaw = approachAngle(f.yaw, inp.aimYaw, 9.0 * dt);
@@ -1886,6 +1975,11 @@ export class ArenaWorld {
       f.vz *= Math.exp(-10 * dt);
       this.integratePosition(f, dt);
 
+      if (f.defenseAction === 'clash' && f.moveTime >= move.kinematic.dur - 0.001 && f.defenseRefund === 0) {
+        this.tryStartMove(f, getCounterFollowup(f.kit, f.weaponState), rest(f.yaw), 'followup');
+        return;
+      }
+      if ((f.defenseAction === 'clash' || f.defenseAction === 'followup') && f.moveTime < move.kinematic.dur - 0.001) return;
       if (f.buffered?.kind === 'evade' && f.moveTime >= move.evadeCancelAt) {
         if (this.tryConsumeBufferedAction(f, inp)) return;
       }
@@ -1899,6 +1993,7 @@ export class ArenaWorld {
         f.recoveryRemaining = 0;
         f.parryWindowTimer = f.stats.parryWindowSec;
         this.enterState(f, 'guard');
+        f.manualGuard = !inp.instinct && f.config.controllerKind === 'player';
         return;
       }
 
@@ -1914,11 +2009,17 @@ export class ArenaWorld {
       return;
     }
 
-    if (this.tryConsumeBufferedAction(f, inp)) {
+    if (f.defenseAction === 'guard') {
+      f.vx = inp.moveX * f.stats.moveSpeed * 0.42;
+      f.vz = inp.moveZ * f.stats.moveSpeed * 0.42;
+      this.integratePosition(f, dt);
       return;
     }
+    if (this.tryConsumeBufferedAction(f, inp)) return;
 
     if (inp.guardHeld) {
+      if (f.defenseAction === 'waiting') this.endDefense(f);
+      f.manualGuard = !inp.instinct && f.config.controllerKind === 'player';
       if (f.state !== 'guard') {
         this.enterState(f, 'guard');
         if (guardJustPressed) {
@@ -1971,7 +2072,11 @@ export class ArenaWorld {
     if (inp.instinct && f.buffered?.manual) return;
     if (!inp.instinct && (inp.guardHeld || inp.holdInstinct)) f.buffered = null;
     if (!inp.instinct && direct(inp) && !f.buffered?.manual) f.buffered = null;
-    if (inp.evadePressed) {
+    if (inp.defensePressed) {
+      f.buffered = { kind: 'defense', ttl: 0.30 };
+    } else if (inp.cycleWeaponPressed) {
+      f.buffered = { kind: 'cycle', ttl: 0.30 };
+    } else if (inp.evadePressed) {
       f.buffered = { kind: 'evade', ttl: 0.24 };
     } else if (inp.ultimatePressed) {
       f.buffered = { kind: 'ultimate', ttl: 0.30 };
@@ -2003,6 +2108,29 @@ export class ArenaWorld {
     if ((f.buffered.readyAt ?? 0) > this.worldTime) return false;
     inp = f.buffered.aim ?? inp;
     const kind = f.buffered.kind;
+    if (kind === 'cycle') {
+      const order = f.config.weaponOrder!;
+      if (order.length < 2) { f.buffered = null; return false; }
+      this.enterState(f, 'idle');
+      if (f.defenseAction === 'waiting') this.endDefense(f);
+      this.equip(f, getWeaponKit(order[(order.indexOf(f.kit.weaponId) + 1) % order.length]!));
+      f.buffered = null;
+      return true;
+    }
+    if (kind === 'defense') {
+      if (f.defenseEnergy < 100 || f.defenseAction) return false;
+      const defense = getWeaponDefense(f.kit.weaponId);
+      f.defenseRecoveryWeaponId = f.kit.weaponId;
+      f.manualGuard = false;
+      if (defense.kind === 'evade') return this.tryStartEvade(f, inp, true);
+      this.enterState(f, defense.kind === 'guard' ? 'guard' : 'idle');
+      f.buffered = null;
+      f.defenseEnergy = 0;
+      f.defenseRemaining = defense.durationSec;
+      f.defenseAction = defense.kind === 'guard' ? 'guard' : 'waiting';
+      if (defense.kind === 'guard') f.parryWindowTimer = defense.durationSec;
+      return true;
+    }
     if (kind === 'evade') return this.tryStartEvade(f, inp);
     if (kind === 'ultimate') return this.tryStartMove(f, f.kit.resolveUltimateMove(f.weaponState), inp);
     if (kind === 'skill') return this.tryStartMove(f, f.kit.resolveSkillMove(f.weaponState), inp);
@@ -2048,8 +2176,8 @@ export class ArenaWorld {
     return false;
   }
 
-  private tryStartEvade(f: FighterRuntime, inp: FighterInput): boolean {
-    if (f.evadeCd > 0) return false;
+  private tryStartEvade(f: FighterRuntime, inp: FighterInput, defense = false): boolean {
+    if (!defense && f.evadeCd > 0) return false;
     if (this.suppressed.has(this.frameNo + '|' + f.config.id + '|@evade')) {
       f.buffered = null;
       return false;
@@ -2057,8 +2185,10 @@ export class ArenaWorld {
     const prevMove = f.activeMove;
     f.buffered = null;
 
-    f.evadeCd = f.stats.evadeCooldown;
-    f.invulnTimer = f.stats.evadeInvulnSec;
+    if (f.defenseAction === 'waiting') this.endDefense(f);
+    this.endCooldown(f);
+    f.evadedRegistry.clear();
+    f.invulnTimer = defense ? getWeaponDefense(f.kit.weaponId).durationSec : f.stats.evadeInvulnSec;
     f.activeMove = null;
     // 闪避保留当前普攻连段计数（Dodge Offset），确保垫步躲招后可顺势续出下一段连击
     if (f.comboStep > 0 || f.comboIndex > 0 || prevMove?.slot === 'light') {
@@ -2085,14 +2215,21 @@ export class ArenaWorld {
     });
 
     this.enterState(f, 'evade');
+    if (defense) {
+      f.defenseAction = 'evade';
+      f.defenseEnergy = 0;
+    } else {
+      f.manualEvade = f.config.controllerKind === 'player' && !inp.instinct;
+      f.cooldownOnEnd = { slot: 'evade', seconds: f.stats.evadeCooldown };
+    }
     this.pushPulse('shock_ring', new THREE.Vector3(f.x, 0.08, f.z), 0.28, '#9BE7FF', 0.55);
     return true;
   }
 
-  private tryStartMove(f: FighterRuntime, move: CombatMoveDef, inp: FighterInput): boolean {
-    if (move.slot === 'special' && f.specialCd > 0) return false;
-    if (move.slot === 'skill' && f.skillCd > 0) return false;
-    if (move.slot === 'ultimate' && f.ultimateCd > 0) return false;
+  private tryStartMove(f: FighterRuntime, move: CombatMoveDef, inp: FighterInput, defense?: 'clash' | 'followup'): boolean {
+    if (!defense && ((f.cooldownOnEnd?.slot === move.slot && f.cooldownOnEnd.seconds > 0) ||
+      (move.slot === 'special' && f.specialCd > 0) || (move.slot === 'skill' && f.skillCd > 0) ||
+      (move.slot === 'ultimate' && f.ultimateEnergy < 100))) return false;
     const suppressed = this.suppressed.has(this.frameNo + '|' + f.config.id + '|' + move.id);
     if (suppressed) { f.buffered = null; return false; }
     f.startFrame = this.frameNo;
@@ -2100,9 +2237,18 @@ export class ArenaWorld {
 
     f.buffered = null;
 
-    if (move.slot === 'special') f.specialCd = move.cooldown;
-    if (move.slot === 'skill') f.skillCd = move.cooldown * f.stats.skillCooldownScale;
-    if (move.slot === 'ultimate') f.ultimateCd = move.cooldown * f.stats.skillCooldownScale;
+    this.endCooldown(f);
+    if (f.defenseAction && !defense) this.endDefense(f);
+    if (defense) f.defenseAction = defense;
+    else if (move.slot === 'light') this.energyEvent(f, 'light');
+    else {
+      f.cooldownOnEnd = { slot: move.slot,
+        seconds: move.cooldown * (move.slot === 'skill' ? f.stats.skillCooldownScale : 1) };
+      if (move.slot === 'ultimate') {
+        f.ultimateEnergy = 0;
+        f.ultimateRecoverySec = move.cooldown;
+      }
+    }
     if (move.slot !== 'light') {
       f.comboIndex = 0;
       f.comboStep = 0;
@@ -2219,7 +2365,47 @@ export class ArenaWorld {
     }
   }
 
+  private endCooldown(f: FighterRuntime): void {
+    const cooldown = f.cooldownOnEnd;
+    if (!cooldown) return;
+    if (cooldown.slot === 'special') f.specialCd = cooldown.seconds;
+    if (cooldown.slot === 'skill') f.skillCd = cooldown.seconds;
+    if (cooldown.slot === 'evade') f.evadeCd = cooldown.seconds;
+    f.cooldownOnEnd = null;
+  }
+
+  private endDefense(f: FighterRuntime): void {
+    f.defenseAction = null;
+    this.gainEnergy(f, 'defense', f.defenseRefund);
+    f.defenseRefund = f.defenseRemaining = 0;
+  }
+
+  private gainEnergy(f: FighterRuntime, pool: 'defense' | 'ultimate', points: number): number {
+    if (!Number.isFinite(points) || points <= 0 || f.state === 'dead') return 0;
+    if (pool === 'defense' ? f.defenseAction !== null : f.cooldownOnEnd?.slot === 'ultimate') return 0;
+    const key = pool === 'defense' ? 'defenseEnergy' : 'ultimateEnergy';
+    const added = Math.min(points, 100 - f[key]);
+    f[key] += added;
+    return added;
+  }
+
+  private energyEvent(f: FighterRuntime, event: 'light' | 'manualGuard' | 'manualEvade'): void {
+    this.gainEnergy(f, 'ultimate', BASIC_ULTIMATE_GAINS[event]);
+    if (!f.defenseAction && f.defenseEnergy < 100) {
+      const gain = getWeaponDefense(f.defenseRecoveryWeaponId).recoveryOn;
+      if (gain?.event === event) this.gainEnergy(f, 'defense', gain.amount);
+    }
+  }
+
   private enterState(f: FighterRuntime, next: FighterStateKind): void {
+    if ((f.state === 'attack' && next !== 'attack') || (f.state === 'evade' && next !== 'evade')) this.endCooldown(f);
+    if (next !== 'guard') f.manualGuard = false;
+    if (next !== 'evade') f.manualEvade = false;
+    const action = f.defenseAction;
+    if ((action === 'waiting' && (next === 'stagger' || next === 'dead' || next === 'hitstun')) ||
+        (action === 'guard' && next !== 'guard') || (action === 'evade' && next !== 'evade') ||
+        ((action === 'clash' || action === 'followup') && next !== 'attack') ||
+        (action === 'loss' && (next === 'idle' || next === 'dead'))) this.endDefense(f);
     f.state = next;
     f.stateTime = 0;
     if (next !== 'attack') {
@@ -2498,6 +2684,7 @@ export class ArenaWorld {
 
     const hwMath = resolveHitWindowMath(move, hitWindow);
 
+    if (move.ultimateGainOnHit) this.gainEnergy(attacker, 'ultimate', move.ultimateGainOnHit);
     const previousState = target.state;
     const previousBind = target.immobilizedTimer;
     const preHp = target.hp;
@@ -2799,6 +2986,10 @@ export class ArenaWorld {
     const { attacker, target, move, hitWindow, credit, dirX, dirZ, evadeKey } = params;
     if (target.evadedRegistry.has(evadeKey)) return 'evaded';
     target.evadedRegistry.add(evadeKey);
+    if (target.manualEvade) {
+      this.energyEvent(target, 'manualEvade');
+      target.manualEvade = false;
+    }
 
     const hwMath = resolveHitWindowMath(move, hitWindow);
     const imp = hwMath.impulse;
@@ -2849,6 +3040,46 @@ export class ArenaWorld {
    * - 仅当攻击为 'projectile' 且受击方正执行明确声明 blocksProjectile: true 的招式时可击落拦截；
    * - 命中健在偏转护盾时仍保留 rangedShieldPenetration 穿透比例。
    */
+  private meetCounter(
+    attacker: FighterRuntime, target: FighterRuntime, move: CombatMoveDef,
+    hw: HitWindowSpec | undefined, point: THREE.Vector3,
+  ): 'win' | 'draw' | 'loss' | undefined {
+    if (target.defenseAction !== 'waiting') return;
+    const facing = { ...rest(Math.atan2(attacker.x - target.x, attacker.z - target.z)), hasAim: true };
+    if (!this.tryStartMove(target, GLOBAL_COUNTER_CLASH, facing, 'clash')) return;
+    target.moveTime = GLOBAL_COUNTER_CLASH.startupSec;
+    // Resolve the incoming contact exactly once. The bind's animation has no separate damage pass.
+    const clash = evaluateClashExchange({
+      moveA: move, hitWindowA: hw, weightA: attacker.kit.weight,
+      stabilityA: attacker.poise / attacker.stats.maxPoise,
+      aftermathMultA: this.contactContext(attacker, target, move).preparationMult,
+      impulseMultA: attacker.stats.clashImpulseMult * attacker.stats.weaponHandlingRatio,
+      moveB: GLOBAL_COUNTER_CLASH, hitWindowB: GLOBAL_COUNTER_CLASH.kinematic.hitWindows[0],
+      weightB: target.kit.weight, stabilityB: target.poise / target.stats.maxPoise, aftermathMultB: 1,
+      impulseMultB: 1.16 * target.stats.clashImpulseMult * target.stats.weaponHandlingRatio,
+    });
+    this.matchStats.clashes++;
+    const melee = (move.delivery ?? 'melee') === 'melee' && !hw?.spawnProjectiles;
+    target.hitstopTimer = 0.075;
+    if (melee) attacker.hitstopTimer = 0.075;
+    this.pushPulse('clash_spark', point, 0.36, '#FFE98A', 1.35);
+    const result = clash.outcome === 'draw' ? 'draw' : clash.outcome === 'attacker_wins' ? 'loss' : 'win';
+    this.pushCallout(point.x, 1.82, point.z, result === 'draw' ? '拼平' : result === 'win' ? '反击得势' : '反击失手', '#FFE98A', 1.15);
+    if (result === 'draw') {
+      target.defenseRefund = 25;
+      if (melee) this.unlockPostClashCancel(attacker, move);
+    } else if (result === 'loss') {
+      target.defenseRefund = 50;
+      target.defenseAction = 'loss';
+      target.hitstunDuration = 0.46;
+      this.enterState(target, 'hitstun');
+    } else if (melee) {
+      attacker.hitstunDuration = 0.46;
+      this.enterState(attacker, 'hitstun');
+    }
+    return result;
+  }
+
   private resolveRangedAttackHit(params: {
     attacker: FighterRuntime;
     target: FighterRuntime;
@@ -2865,6 +3096,8 @@ export class ArenaWorld {
     const { attacker, target, move, hitWindow, hitPoint, dirX, dirZ, efficiency, isSweetSpot, delivery, sourceKey } = params;
 
     const credit = this.contactContext(attacker, target, move);
+    const counter = this.meetCounter(attacker, target, move, hitWindow, hitPoint);
+    if (counter === 'win' || counter === 'draw') return 'blocked_projectile';
 
     if (target.invulnTimer > 0 || target.state === 'evade') {
       this.resolveTargetEvade({
@@ -2999,7 +3232,7 @@ export class ArenaWorld {
 
   private resolveCombatHits(): void {
     for (const attacker of this.fighters) {
-      if (attacker.state !== 'attack' || !attacker.activeMove || attacker.hitstopTimer > 0) continue;
+      if (attacker.state !== 'attack' || !attacker.activeMove || attacker.hitstopTimer > 0 || attacker.activeMove === GLOBAL_COUNTER_CLASH) continue;
       const move = attacker.activeMove;
       const delivery = move.delivery ?? 'melee';
       const activeWindows = this.getActiveHitWindows(attacker);
@@ -3086,12 +3319,24 @@ export class ArenaWorld {
             (attacker.z + target.z) * 0.5,
           );
 
+          const counter = this.meetCounter(attacker, target, move, hw, hitPoint);
+          if (counter) {
+            hitSet.add(target.config.id);
+            if (counter === 'loss') {
+              this.applyBreachDamage({ attacker, target, move, hitWindow: hw, credit: this.contactContext(attacker, target, move),
+                hitPoint, dirX, dirZ, efficiency: res.efficiency, isSweetSpot: res.isSweetSpot });
+            }
+            if (attacker.state !== 'attack') break;
+            continue;
+          }
+
           // 2. 常态双向拼刀（Clash）：双方同在近战交锋段且正面互覆盖即触发拼刀（放宽后手起手门槛以便看清抬手迎击）
           const targetInMeleeExchange =
             move.slot !== 'skill' &&
             move.slot !== 'ultimate' &&
             target.state === 'attack' &&
             target.activeMove !== null &&
+            target.activeMove !== GLOBAL_COUNTER_CLASH &&
             target.activeMove.slot !== 'skill' &&
             target.activeMove.slot !== 'ultimate' &&
             (target.activeMove.delivery ?? 'melee') === 'melee' &&
@@ -3292,7 +3537,7 @@ export class ArenaWorld {
               credit,
               dirX,
               dirZ,
-              evadeKey: `${attacker.config.id}:${move.id}:${hw.id}:${Math.floor(attacker.stateTime * 2)}`,
+              evadeKey: `${attacker.config.id}:${move.id}:${hw.id}:${attacker.startFrame}`,
             });
             continue;
           }
@@ -3302,6 +3547,7 @@ export class ArenaWorld {
           // 4. 主动按格挡键起手瞬间的精准弹反（战技可被完整弹反打断；大招仅触发招架卸力减伤，不打断施法）
           const isFacingFront = targetFacingDiff <= 1.18;
           if (target.state === 'guard' && isFacingFront && target.parryWindowTimer > 0) {
+            if (target.manualGuard) this.energyEvent(target, 'manualGuard');
             if (move.slot === 'ultimate') {
 
               if (target.config.controllerKind === 'player') {
@@ -3372,6 +3618,7 @@ export class ArenaWorld {
             offensePenetrationMult: attacker.stats.penetrationMult,
           });
 
+          if (target.manualGuard && isFacingFront && guardRes.outcome !== 'breaks_through') this.energyEvent(target, 'manualGuard');
           if (guardRes.outcome === 'clean_guarded') {
             // 裸放轻招打在稳固正面防线上：金属护刃溅起清晰火花，稳守零伤并震微退
             attacker.hitstopTimer = 0.052;
@@ -3490,6 +3737,11 @@ export class ArenaWorld {
   }
 
   private evaluateFighterVisualPose(f: FighterRuntime): void {
+    // On a loss the clash has already imposed hitstun. Show its contact pose during hitstop before the recoil.
+    if (f.defenseAction === 'loss' && f.hitstopTimer > 0 && f.state !== 'dead') {
+      f.kinematicFrame = GLOBAL_COUNTER_CLASH.kinematic.evalFrame(GLOBAL_COUNTER_CLASH.startupSec);
+      return;
+    }
     if (f.state === 'attack' && f.activeMove) {
       const rawFrame = f.activeMove.kinematic.evalFrame(f.moveTime);
       const zOffset = rawFrame.rootPos.z;

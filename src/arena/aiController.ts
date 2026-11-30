@@ -11,7 +11,7 @@ export function rest(yaw: number): FighterInput {
 }
 
 export function direct(input: FighterInput): boolean {
-  return !!input.holdInstinct || input.guardHeld || !!(input.moveX || input.moveZ) || ACTION_KEYS.some(key => input[key]);
+  return !!(input.holdInstinct || input.guardHeld || input.defensePressed || input.cycleWeaponPressed || input.moveX || input.moveZ) || ACTION_KEYS.some(key => input[key]);
 }
 
 export function intent(choice: Choice, dx: number, dz: number, first: boolean): FighterInput {

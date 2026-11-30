@@ -3,7 +3,7 @@
  *
  * 每把武器自行声明：
  * - initialWeaponState（如机关鞘弹射刀的 { sheathed: false, bashStep: 0 }）
- * - 4 个统一战斗指令槽：左键普攻（lightCombo）/ 右键特攻（resolveSpecialMove）/ Q 战技（resolveSkillMove）/ R 大招（resolveUltimateMove）
+ * - 左键普攻（lightCombo）/ 右键特攻（resolveSpecialMove）/ Q 战技（resolveSkillMove）/ E 终结技（resolveUltimateMove）
  * 战斗引擎、AI、3D 渲染器与 Canvas HUD 均只消费通用接口，零角色特判。
  */
 
@@ -28,6 +28,7 @@ import {
 import type { CombatMoveDef, WeaponCombatKit } from './types.js';
 import { getPackAsCombatKit, listWeaponPacks } from '../weapons/loader.js';
 import { packToCombatKit } from '../weapons/types.js';
+import { BACKLOG_COMBAT_KITS } from './backlogCombatKits.js';
 
 const BLADE_GRIP_Y = 0.15;
 
@@ -286,7 +287,7 @@ export function listWeaponKits(): WeaponCombatKit[] {
 // - Q（战技 · 强化技）：
 //     * 入鞘态 -> 强化拔刀斩「疾影突进拔刀」（出鞘 sheathed=false）
 //     * 出鞘态 -> 强化收刀斩「返鞘破空挑斩」（归鞘 sheathed=true）
-// - R（大招）：大招「出鞘闪」（拔刃一闪瞬收咔嗒归鞘 → 裂空巨斩爆发，结束后入鞘态）
+// - E（终结技）：「出鞘闪」（拔刃一闪瞬收咔嗒归鞘 → 裂空巨斩爆发，结束后入鞘态）
 // ============================================================================
 function buildKatanaNotoMove(
   kinematicId: string,
@@ -303,7 +304,9 @@ function buildKatanaNotoMove(
   return buildMoveDef(findMove(EJECTOR_KATANA_MOVESET, kinematicId), {
     slot: 'special',
     staminaCost: 15,
-    cooldown: 0.55,
+    // 归鞘已在接续窗完成；鞘击可紧接归鞘，不再叠加收招后的等待。
+    cooldown: 0,
+    ultimateGainOnHit: 4,
     hitstop: 0.068,
     knockback: 4.2,
     lungeEndAt: overrides.lungeEndAt ?? 0.36,
@@ -363,7 +366,8 @@ const KATANA_SPECIAL_BASH_1 = buildMoveDef(findMove(EJECTOR_KATANA_MOVESET, 'kat
   poiseDamage: 10,
   guardDamage: 44,
   staminaCost: 14,
-  cooldown: 0.40,
+  cooldown: 0,
+  ultimateGainOnHit: 4,
   hitstop: 0.070,
   knockback: 4.8,
   comboCancelAt: 0.48,
@@ -386,7 +390,8 @@ const KATANA_SPECIAL_BASH_2 = buildMoveDef(findMove(EJECTOR_KATANA_MOVESET, 'kat
   poiseDamage: 11,
   guardDamage: 40,
   staminaCost: 16,
-  cooldown: 0.55,
+  cooldown: 0.09,
+  ultimateGainOnHit: 5,
   hitstop: 0.072,
   knockback: 5.6,
   comboCancelAt: 0.46,
@@ -410,6 +415,7 @@ const KATANA_SKILL_DRAW_ENHANCED = buildMoveDef(findMove(EJECTOR_KATANA_MOVESET,
   guardDamage: 42,
   staminaCost: 22,
   cooldown: 2.2,
+  ultimateGainOnHit: 9,
   hitstop: 0.090,
   knockback: 6.0,
   comboCancelAt: 0.68,
@@ -434,6 +440,7 @@ const KATANA_SKILL_SHEATH_ENHANCED = buildMoveDef(findMove(EJECTOR_KATANA_MOVESE
   guardDamage: 40,
   staminaCost: 22,
   cooldown: 2.2,
+  ultimateGainOnHit: 8,
   hitstop: 0.088,
   knockback: 5.6,
   comboCancelAt: 0.84,
@@ -600,7 +607,7 @@ registerWeaponKit({
 // - 左键（普攻）：5 段同侧无缝圆舞连斩（1段斜月引斩 → 2段逆风回撩 → 3段360°旋身满月 → 4段轻跃悬挑 → 5段残响终割）
 // - 右键（特攻）：常态为「步月退割」优雅后撤重回外圈甜点；大招放完之后的第一次特殊攻击转为「勾月曳拉」（反向钩拉 pushAngleRad = π）
 // - Q（战技）：「滑步挑月」（长滑步斜斩 + 80°升月三连紫月剑气波 projectile）
-// - R（大招）：「紫月终章」（四拍交响终结技，结束后标记 hookReady: true）
+// - E（终结技）：「紫月终章」（四拍交响终结技，结束后标记 hookReady: true）
 // ============================================================================
 const SCYTHE_SPECIAL_BACKSTEP = buildMoveDef(findMove(SCYTHE_MOVESET, 'scythe_backstep_reap'), {
   slot: 'special',
@@ -609,6 +616,7 @@ const SCYTHE_SPECIAL_BACKSTEP = buildMoveDef(findMove(SCYTHE_MOVESET, 'scythe_ba
   guardDamage: 28,
   staminaCost: 14,
   cooldown: 0.65,
+  ultimateGainOnHit: 4,
   hitstop: 0.068,
   knockback: 4.0,
   comboCancelAt: 0.56,
@@ -629,6 +637,7 @@ const SCYTHE_SPECIAL_HOOK_PULL = buildMoveDef(findMove(SCYTHE_MOVESET, 'scythe_h
   guardDamage: 38,
   staminaCost: 15,
   cooldown: 0.55,
+  ultimateGainOnHit: 5,
   hitstop: 0.082,
   knockback: 7.4,
   comboCancelAt: 0.72,
@@ -651,6 +660,7 @@ const SCYTHE_SKILL_SLIDE_UPPERCUT = buildMoveDef(findMove(SCYTHE_MOVESET, 'scyth
   guardDamage: 32,
   staminaCost: 22,
   cooldown: 2.1,
+  ultimateGainOnHit: 7,
   hitstop: 0.072,
   knockback: 4.2,
   comboCancelAt: 1.08,
@@ -804,7 +814,7 @@ registerWeaponKit({
 // - 右键（特攻）：青路·超速弹（远距极速弹丸）/ 橙路·爆散弹（近距扇形高爆）；空弹自动触发显式退匣装弹
 // - C / X：C 键切弹路（青↔橙），X 键随时显式退匣换弹补满 4/4 | 4/4
 // - Q（战技）：「穿刺爆散」（贯刺 + 体内橙路爆散弹完全无视偏转护盾 + -1.62m 巨额后坐力跃退）
-// - R（大招）：「斜斩 · 四方蓝晶封锁」（cast 类远程、无效化对方偏转护盾、7 根蓝晶钉锁目标 0.50s）
+// - E（终结技）：「斜斩 · 四方蓝晶封锁」（施放时钉锁目标 0.50s）
 // ============================================================================
 const GUNBLADE_SHOT_CYAN = buildMoveDef(findMove(GUNBLADE_MOVESET, 'gunblade_shot_cyan'), {
   slot: 'special',
@@ -815,6 +825,7 @@ const GUNBLADE_SHOT_CYAN = buildMoveDef(findMove(GUNBLADE_MOVESET, 'gunblade_sho
   guardDamage: 16,
   staminaCost: 9,
   cooldown: 0.24,
+  ultimateGainOnHit: 3,
   hitstop: 0.040,
   knockback: 2.6,
   comboCancelAt: 0.22,
@@ -847,6 +858,7 @@ const GUNBLADE_SHOT_ORANGE = buildMoveDef(findMove(GUNBLADE_MOVESET, 'gunblade_s
   guardDamage: 20,
   staminaCost: 12,
   cooldown: 0.42,
+  ultimateGainOnHit: 4,
   hitstop: 0.056,
   knockback: 4.8,
   comboCancelAt: 0.34,
@@ -919,6 +931,7 @@ const GUNBLADE_SKILL_PIERCE_BLAST = buildMoveDef(findMove(GUNBLADE_MOVESET, 'gun
   guardDamage: 38,
   staminaCost: 22,
   cooldown: 2.3,
+  ultimateGainOnHit: 9,
   hitstop: 0.088,
   knockback: 6.2,
   comboCancelAt: 0.72,
@@ -944,6 +957,7 @@ const GUNBLADE_SKILL_DRY_THRUST = buildMoveDef(findMove(GUNBLADE_MOVESET, 'gunbl
   guardDamage: 26,
   staminaCost: 18,
   cooldown: 2.0,
+  ultimateGainOnHit: 6,
   hitstop: 0.068,
   knockback: 4.0,
   comboCancelAt: 0.64,
@@ -1070,3 +1084,5 @@ registerWeaponKit({
       ammoType: p.weaponState.ammoType === 'orange' ? 'orange' : 'cyan',
     }),
 });
+
+for (const kit of BACKLOG_COMBAT_KITS) registerWeaponKit(kit);
