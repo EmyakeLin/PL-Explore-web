@@ -1137,18 +1137,11 @@ describe('Octagon Arena Multi-Fighter Data-Driven Engine', () => {
       createScriptedController(() => ({})),
     );
 
-    let hpFrontAfter = 100;
-    let hpFlankAfter = 100;
-    let hpFarAfter = 100;
-    for (let i = 0; i < 65; i++) {
-      const out = ultWorld.step(1 / 60);
-      hpFrontAfter = out.fighters.find((f) => f.id === 'front_close')!.hp;
-      hpFlankAfter = out.fighters.find((f) => f.id === 'line_flank')!.hp;
-      hpFarAfter = out.fighters.find((f) => f.id === 'too_far')!.hp;
-    }
-    expect(hpFlankAfter).toBeLessThan(100);
-    expect(hpFrontAfter).toBe(100);
-    expect(hpFarAfter).toBe(100);
+    for (let i = 0; i < 65; i++) ultWorld.step(1 / 60);
+    const targets = ultWorld.getSnapshots();
+    expect(targets.find(f => f.id === 'line_flank')).toMatchObject({ hp: 100, scars: 1 });
+    expect(targets.find(f => f.id === 'front_close')).toMatchObject({ hp: 100, scars: 0 });
+    expect(targets.find(f => f.id === 'too_far')).toMatchObject({ hp: 100, scars: 0 });
   });
 
   it('关键攻击「残影归一」：按贡献呈现不同深度、携带刀痕光弧且触发影视慢动作与自然恢复', () => {
@@ -1448,7 +1441,6 @@ describe('Octagon Arena Multi-Fighter Data-Driven Engine', () => {
 
     let peakProjectiles = 0;
     let shooterEvadedWhileFlying = false;
-    let guardDummyHp = 100;
     for (let i = 0; i < 95; i++) {
       const out = worldFly.step(1 / 60);
       peakProjectiles = Math.max(peakProjectiles, out.projectiles.length);
@@ -1456,11 +1448,10 @@ describe('Octagon Arena Multi-Fighter Data-Driven Engine', () => {
       if (s.state === 'evade' && out.projectiles.length > 0) {
         shooterEvadedWhileFlying = true;
       }
-      guardDummyHp = out.fighters.find((f) => f.id === 'guard_dummy')!.hp;
     }
     expect(peakProjectiles).toBeGreaterThanOrEqual(1);
     expect(shooterEvadedWhileFlying).toBe(true);
-    expect(guardDummyHp).toBeLessThan(100);
+    expect(worldFly.getSnapshots().find(f => f.id === 'guard_dummy')).toMatchObject({ hp: 100, scars: 1 });
 
     // 2) 使用声明了 blocksProjectile: true 的招式可在半空拦截击毁弹丸并零伤
     const worldBlock = new ArenaWorld(8.4);
@@ -1514,6 +1505,7 @@ describe('Octagon Arena Multi-Fighter Data-Driven Engine', () => {
     }
     expect(callouts2).toContain('截击');
     expect(interceptorHp).toBe(100);
+    expect(worldBlock.getSnapshots().find(f => f.id === 'interceptor')?.scars).toBe(0);
   });
 
   it('战镰（scythe）：五拍连斩、步月退割、滑步挑月发射3道紫月剑气波，且大招后首次特攻转为勾月曳拉', () => {
@@ -1559,15 +1551,13 @@ describe('Octagon Arena Multi-Fighter Data-Driven Engine', () => {
     );
 
     let maxCrescentWaves = 0;
-    let farTargetHp = 100;
     for (let i = 0; i < 95; i++) {
       const out = skillWorld.step(1 / 60);
       const waves = out.projectiles.filter((p) => p.visualStyle === 'crescent_wave').length;
       maxCrescentWaves = Math.max(maxCrescentWaves, waves);
-      farTargetHp = out.fighters.find((f) => f.id === 'far_target')!.hp;
     }
     expect(maxCrescentWaves).toBeGreaterThanOrEqual(3);
-    expect(farTargetHp).toBeLessThan(100);
+    expect(skillWorld.getSnapshots().find(f => f.id === 'far_target')!.scars).toBeGreaterThan(0);
 
     // B) 常态特攻=步月退割；大招「紫月终章」放完后的第一次特攻转为「勾月曳拉」(反向拽回目标)，第二次特攻恢复「步月退割」
     const hookWorld = new ArenaWorld(8.4);

@@ -7,6 +7,7 @@
 import type { WeaponCatalogEntry } from '../render/actionTypes.js';
 import type { WeaponCombatKit } from '../arena/types.js';
 import { packToCombatKit, type WeaponPack } from './types.js';
+import vectorDuals from './vector_duals/index.js';
 
 const PACK_MAP = new Map<string, WeaponPack>();
 
@@ -26,6 +27,8 @@ function loadBundledWeaponPacks(): void {
 }
 
 loadBundledWeaponPacks();
+// Node-based combat simulations do not run Vite's glob transform.
+if (!PACK_MAP.has(vectorDuals.id)) registerWeaponPack(vectorDuals);
 
 export function registerWeaponPack(pack: WeaponPack): void {
   PACK_MAP.set(pack.id, pack);

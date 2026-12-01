@@ -1,7 +1,9 @@
+import { actorAttackPose, attackHeadYaw } from '../arena/attackPose.js';
 import * as THREE from 'three';
 import type { ArenaFrameOutput } from '../arena/arenaWorld.js';
 import type { EchoFlashInstance, FighterSnapshot, ProjectileSnapshot } from '../arena/types.js';
 import type { KinematicFrame } from '../render/swingRig.js';
+import { isVectorAttack, vectorActorFrame } from '../arena/vectorDualsMotion.js';
 import {
   computeKeptSegments,
   evaluateSpeedAt,
@@ -62,50 +64,36 @@ function lerpMatrix4(a: THREE.Matrix4, b: THREE.Matrix4, u: number): THREE.Matri
   return new THREE.Matrix4().compose(_posA, _quatA, _scaleA);
 }
 
-function evaluateAttackKinematicStripped(f: FighterSnapshot, moveTime: number): KinematicFrame {
-  const move = f.activeMove!;
-  const rawFrame = move.kinematic.evalFrame(moveTime);
-  const zOffset = rawFrame.rootPos.z;
-  const stripZ = new THREE.Matrix4().makeTranslation(0, 0, -zOffset);
-  return {
-    ...rawFrame,
-    rootPos: new THREE.Vector3(rawFrame.rootPos.x, rawFrame.rootPos.y, 0),
-    bladeMatrix: stripZ.clone().multiply(rawFrame.bladeMatrix),
-    sheathMatrix: stripZ.clone().multiply(rawFrame.sheathMatrix),
-    chargeGlint: rawFrame.chargeGlint
-      ? {
-          ...rawFrame.chargeGlint,
-          pos: rawFrame.chargeGlint.pos.clone().add(new THREE.Vector3(0, 0, -zOffset)),
-        }
-      : undefined,
-    impactShock: rawFrame.impactShock
-      ? {
-          ...rawFrame.impactShock,
-          pos: rawFrame.impactShock.pos.clone().add(new THREE.Vector3(0, 0, -zOffset)),
-        }
-      : undefined,
-    thrustLance: rawFrame.thrustLance
-      ? {
-          ...rawFrame.thrustLance,
-          origin: rawFrame.thrustLance.origin.clone().add(new THREE.Vector3(0, 0, -zOffset)),
-        }
-      : undefined,
-  };
-}
-
 function interpolateFighterSnapshot(a: FighterSnapshot, b: FighterSnapshot, u: number): FighterSnapshot {
   const sameAttack =
     a.state === 'attack' &&
     b.state === 'attack' &&
     a.activeMove !== null &&
     b.activeMove !== null &&
-    a.activeMove.id === b.activeMove.id;
+    a.activeMove.id === b.activeMove.id && b.moveTime >= a.moveTime;
 
   const moveTime = sameAttack ? lerpNum(a.moveTime, b.moveTime, u) : u < 0.5 ? a.moveTime : b.moveTime;
 
   let kinematicFrame: KinematicFrame;
-  if (sameAttack && b.moveTime >= a.moveTime) {
-    kinematicFrame = evaluateAttackKinematicStripped(a, moveTime);
+  if (sameAttack) {
+    kinematicFrame = isVectorAttack(a.activeMove!)
+      ? vectorActorFrame(a.activeMove!, a.weaponState, moveTime, {
+          x: lerpNum(a.x, b.x, u), z: lerpNum(a.z, b.z, u), yaw: lerpAngleShortest(a.yaw, b.yaw, u), attackTransition: a.attackTransition,
+        })
+      : actorAttackPose(a.activeMove!, moveTime, a.attackTransition);
+  } else if (a.state === 'attack' && b.state === 'attack' && b.attackTransition) {
+    const yaw = lerpAngleShortest(a.yaw, b.yaw, u);
+    const inA = new THREE.Matrix4().makeRotationY(a.yaw - yaw);
+    const inB = new THREE.Matrix4().makeRotationY(b.yaw - yaw);
+    const ka = a.kinematicFrame, kb = b.kinematicFrame;
+    const weapon = (key: 'bladeMatrix' | 'sheathMatrix') =>
+      lerpMatrix4(inA.clone().multiply(ka[key]), inB.clone().multiply(kb[key]), u);
+    kinematicFrame = { ...(u < .5 ? ka : kb),
+      rootPos: ka.rootPos.clone().applyMatrix4(inA).lerp(kb.rootPos.clone().applyMatrix4(inB), u),
+      bodyYaw: lerpAngleShortest(ka.bodyYaw + a.yaw, kb.bodyYaw + b.yaw, u) - yaw,
+      headYaw: lerpAngleShortest(attackHeadYaw(ka) + a.yaw, attackHeadYaw(kb) + b.yaw, u) - yaw,
+      bodyPitch: lerpNum(ka.bodyPitch, kb.bodyPitch, u), bodyRoll: lerpNum(ka.bodyRoll, kb.bodyRoll, u),
+      squash: lerpNum(ka.squash, kb.squash, u), bladeMatrix: weapon('bladeMatrix'), sheathMatrix: weapon('sheathMatrix') };
   } else if (a.state === b.state && a.state !== 'attack') {
     const ka = a.kinematicFrame;
     const kb = b.kinematicFrame;

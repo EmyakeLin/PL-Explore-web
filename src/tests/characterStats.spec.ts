@@ -1,3 +1,4 @@
+import { constitutionReduction, resolveBodyDamage, scarThreshold } from '../damageRules.js';
 import { describe, expect, it } from 'vitest';
 import {
   ATTRIBUTE_KEYS,
@@ -23,6 +24,22 @@ import {
 } from '../arena/index.js';
 
 describe('角色七维属性、1~25 级购点成长与制式装备解耦', () => {
+  it('按未取整的血肉伤害判定零伤、免伤边界和撕裂', () => {
+    expect(constitutionReduction(10)).toBe(.2);
+    expect(scarThreshold(0)).toBe(4);
+    expect(scarThreshold(9)).toBe(8.5);
+    expect(scarThreshold(10)).toBe(9);
+    expect(resolveBodyDamage(0, .2, 9, 4)).toEqual({ damage: 0, injury: 'none' });
+    expect(resolveBodyDamage(4 - .001, 0, 4, 0)).toEqual({ damage: 0, injury: 'scar' });
+    expect(resolveBodyDamage(4, 0, 4, 4)).toEqual({ damage: 4, injury: 'none' });
+    expect(resolveBodyDamage(10.7999, .2, 9, 3)).toEqual({ damage: 0, injury: 'scar' });
+    expect(resolveBodyDamage(14.04, .04, 13.5, 4).injury).toBe('none');
+    const equal = resolveBodyDamage(10.8, .2, 9, 4);
+    expect(equal.injury).toBe('none');
+    expect(equal.damage).toBeCloseTo(9, 12);
+    expect(resolveBodyDamage(6, .2, 9, 4)).toEqual({ damage: 5, injury: 'tear' });
+  });
+
   it('等级范围严格限制在 1~25 级，属性调整值对齐《生存守则 v2.4》', () => {
     expect(MAX_PLAYER_LEVEL).toBe(25);
     expect(clampPlayerLevel(0)).toBe(1);
@@ -104,7 +121,7 @@ describe('角色七维属性、1~25 级购点成长与制式装备解耦', () =>
     }
   });
 
-  it('生命值与平衡值严格遵循翻倍提升公式：HP=100+(Lv-1)×2×体质，BP=100+(Lv-1)×(2×感知+2×形态韧性)', () => {
+  it('各等级生命固定 100，BP=100+(Lv-1)×(2×感知+2×形态韧性)', () => {
     const build = createBlankBuild(25, 'constitution', 'perception');
     build.attributes = {
       strength: 12,
@@ -121,11 +138,11 @@ describe('角色七维属性、1~25 级购点成长与制式装备解耦', () =>
     expect(sLv1.maxPoise).toBe(100);
 
     const sLv10 = computeStatsForBuild({ ...build, level: 10 });
-    expect(sLv10.maxHp).toBe(100 + 9 * (2 * 16)); // 388
+    expect(sLv10.maxHp).toBe(100);
     expect(sLv10.maxPoise).toBe(100 + 9 * (2 * 14 + 2 * 18)); // 676
 
     const sLv25 = computeStatsForBuild({ ...build, level: 25 });
-    expect(sLv25.maxHp).toBe(100 + 24 * (2 * 16)); // 868
+    expect(sLv25.maxHp).toBe(100);
     expect(sLv25.maxPoise).toBe(100 + 24 * (2 * 14 + 2 * 18)); // 1636
   });
 
@@ -162,11 +179,11 @@ describe('角色七维属性、1~25 级购点成长与制式装备解耦', () =>
     expect(highLr.shieldRebootRatio).toBe(lowLr.shieldRebootRatio);
     expect(highLr.maxArmor).toBe(lowLr.maxArmor);
 
-    // 形态韧性作用于平衡值、稳态回复、抗控时长、血肉形态缓冲与形态群完整度
+    // 形态韧性作用于平衡值、稳态回复、抗控时长、轻伤免伤阈值与形态群完整度
     expect(highLr.maxPoise).toBeGreaterThan(lowLr.maxPoise);
     expect(highLr.balanceRegenRate).toBeGreaterThan(lowLr.balanceRegenRate);
     expect(highLr.controlDurationScale).toBeLessThan(lowLr.controlDurationScale);
-    expect(highLr.fleshMorphicBuffer).toBeGreaterThan(lowLr.fleshMorphicBuffer);
+    expect(highLr.scarThreshold).toBeGreaterThan(lowLr.scarThreshold);
     expect(highLr.maxFormIntegrity).toBe(20);
     expect(lowLr.maxFormIntegrity).toBe(6);
   });
@@ -240,7 +257,7 @@ describe('角色七维属性、1~25 级购点成长与制式装备解耦', () =>
 
     const initSnaps = world.getSnapshots();
     expect(initSnaps[0]!.level).toBe(25);
-    expect(initSnaps[0]!.maxHp).toBe(100 + 24 * 2 * initSnaps[0]!.attributes.constitution);
+    expect(initSnaps[0]!.maxHp).toBe(100);
     expect(initSnaps[1]!.maxPoise).toBe(
       100 + 24 * (2 * initSnaps[1]!.attributes.perception + 2 * initSnaps[1]!.attributes.lightcoreResilience),
     );

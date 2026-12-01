@@ -146,6 +146,12 @@ export interface StraightBladeScarSpec {
 export interface KinematicFrame {
   rootPos: THREE.Vector3;
   bodyYaw: number;
+  /** Authored gaze can stay on the target while the torso completes a full turn. */
+  headYaw?: number;
+  vectorJets?: {
+    right: ReadonlyArray<readonly [string, number]>;
+    left: ReadonlyArray<readonly [string, number]>;
+  };
   bodyPitch: number;
   bodyRoll: number;
   squash: number;

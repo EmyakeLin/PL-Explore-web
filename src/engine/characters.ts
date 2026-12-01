@@ -1,3 +1,4 @@
+import { CHARACTER_HP, constitutionReduction, scarThreshold } from '../damageRules.js';
 import { clamp } from './math.js';
 import {
   createExternalArtifactProfile,
@@ -36,7 +37,8 @@ export function computeDerivedStats(
     maxIntentNodes: Math.max(3, Math.min(10, Math.floor(2 + attrs.intelligence * 0.35))),
     maxSpirit: Math.round(50 + attrs.intelligence * 4 + attrs.perception * 2),
     maxFormIntegrity: Math.round(45 + effectiveFormResilience * 6),
-    woundResistance: clamp((attrs.constitution - 8) * 0.045, -0.15, 0.45),
+    damageReduction: constitutionReduction(attrs.constitution),
+    scarThreshold: scarThreshold(effectiveFormResilience),
     prepSaveBonus: clamp((attrs.agility - 8) * 0.04, -0.1, 0.35),
     perceptionAccuracy: clamp(0.4 + attrs.perception * 0.04, 0.4, 1.0),
     feintPotency: Number((0.7 + attrs.charisma * 0.035).toFixed(3)),
@@ -47,7 +49,9 @@ export function createCombatant(config: CombatantConfig): Combatant {
   const weapon = WEAPONS[config.weaponId];
   const derived = computeDerivedStats(config.attributes, config.resonance);
   const def = config.defense ?? {};
-  const maxHp = def.maxHp ?? Math.round(70 + config.attributes.constitution * 3.5);
+  const maxHp = CHARACTER_HP;
+  const absorbedShare = clamp(def.shieldMitigation ?? 0.86, 0, 1);
+  const shieldReduction = def.shieldReduction ?? absorbedShare / (1 - absorbedShare);
   const shieldMax = def.shieldMax ?? 75;
   const armorIntegrity = def.armorIntegrity ?? 60;
 
@@ -108,7 +112,7 @@ export function createCombatant(config: CombatantConfig): Combatant {
         shield: {
           current: shieldMax,
           max: shieldMax,
-          mitigationRatio: def.shieldMitigation ?? 0.86,
+          reduction: shieldReduction,
           bruteBypassThreshold: def.shieldBruteBypassThreshold ?? 2.05,
           overloadedTimer: 0,
           overloadDuration: def.shieldOverloadDuration ?? 4.8,
@@ -124,6 +128,8 @@ export function createCombatant(config: CombatantConfig): Combatant {
         healCharges: def.healCharges ?? 2,
         woundLevel: 'unscathed',
         grazeCount: 0,
+        scars: 0,
+        tearRemaining: 0,
         wounds: [],
         spirit: derived.maxSpirit,
         maxSpirit: derived.maxSpirit,
@@ -266,9 +272,8 @@ export const PRESET_ROSTER = {
       resonance: createSystemRelicProfile('force', '苍铁重印', 7),
       defense: {
         isBoss: true,
-        maxHp: 780,
         shieldMax: 280,
-        shieldMitigation: 0.9,
+        shieldReduction: 9,
         shieldBruteBypassThreshold: 2.55,
         shieldOverloadDuration: 4.5,
         shieldRegenRate: 24,

@@ -49,13 +49,12 @@ function sequence(id: string, name: string, ...clips: KinematicMoveSpec[]): Kine
 }
 
 function attack(kinematic: KinematicMoveSpec, slot: CombatMoveDef['slot'], cooldown: number,
-  rules: Partial<CombatMoveDef> = {}): CombatMoveDef {
+  rules: Partial<CombatMoveDef> & Pick<CombatMoveDef, 'comboCancelAt' | 'evadeCancelAt'>): CombatMoveDef {
   const firstHit = kinematic.hitWindows[0]!;
   return buildPackMoveDef(kinematic, {
     slot, cooldown, staminaCost: 0,
     damage: firstHit.math.damage ?? 0, poiseDamage: firstHit.math.poiseDamage ?? 0,
     guardDamage: firstHit.math.guardDamage ?? 0, hitstop: 0.052, knockback: 3.6,
-    comboCancelAt: kinematic.dur * 0.84, evadeCancelAt: kinematic.dur * 0.78,
     lungeEndAt: kinematic.echoAt, lungeScale: 1, ...rules,
   });
 }
@@ -142,11 +141,14 @@ function buildPistolKit(): WeaponCombatKit {
   const capacity = 12;
   const reserveRounds = (n: number): CombatMoveDef['applyStartState'] =>
     state => { state.ammo = Math.max(0, Number(state.ammo ?? capacity) - n); };
-  const light = attack(snap, 'light', 0, { delivery: 'projectile', projectile: bullet, applyStartState: reserveRounds(1) });
+  const light = attack(snap, 'light', 0, { comboCancelAt: .30, evadeCancelAt: .28,
+    delivery: 'projectile', projectile: bullet, applyStartState: reserveRounds(1) });
   const special = attack(suppress, 'special', 0.60, {
+    comboCancelAt: .53, evadeCancelAt: .49,
     delivery: 'projectile', projectile: bullet, ultimateGainOnHit: 3, applyStartState: reserveRounds(2),
   });
   const skill = attack(sequence('pistol_piercing_pair', '追点双发', snap, snap), 'skill', 2.1, {
+    comboCancelAt: .60, evadeCancelAt: .56,
     delivery: 'projectile', projectile: bullet, rangedShieldPenetration: 0.60, ultimateGainOnHit: 4, applyStartState: reserveRounds(2),
   });
   const reloadClip = pistol('pistol_reload');
@@ -157,6 +159,7 @@ function buildPistolKit(): WeaponCombatKit {
   });
   // The finisher loads its own magazine, then leaves seven rounds after its five-shot sequence.
   const ultimate = attack(sequence('pistol_crossfire', '交错弹幕', reloadClip, suppress, snap, suppress), 'ultimate', 7.8, {
+    comboCancelAt: 1.84, evadeCancelAt: 1.83,
     delivery: 'projectile', projectile: bullet, onEndStatePatch: { ammo: capacity - 5 },
   });
   return {
@@ -177,24 +180,24 @@ const quickArrow: KinematicMoveSpec = {
 
 export const BACKLOG_COMBAT_KITS: WeaponCombatKit[] = [
   kit('双手巨剑', '#FFA94D', 1.55, 14, gs('gs_idle'),
-    attack(cut, 'light', 0),
-    attack(pommel, 'special', 0.63, { ultimateGainOnHit: 4 }),
-    attack(crush, 'skill', 2.7, { heavyBreak: true, forcesRetreat: true, ultimateGainOnHit: 9 }),
+    attack(cut, 'light', 0, { comboCancelAt: .81, evadeCancelAt: .75 }),
+    attack(pommel, 'special', 0.63, { comboCancelAt: .39, evadeCancelAt: .36, ultimateGainOnHit: 4 }),
+    attack(crush, 'skill', 2.7, { comboCancelAt: .86, evadeCancelAt: .80, heavyBreak: true, forcesRetreat: true, ultimateGainOnHit: 9 }),
     attack(sequence('gs_sundering_finish', '断岳连峰', cut, crush), 'ultimate', 8,
-      { heavyBreak: true, forcesRetreat: true, knockback: 5.8 })),
+      { comboCancelAt: 1.66, evadeCancelAt: 1.54, heavyBreak: true, forcesRetreat: true, knockback: 5.8 })),
   kit('刺剑', '#E9D78E', 0.77, 7, rapier('rapier_idle'),
-    attack(jab, 'light', 0),
+    attack(jab, 'light', 0, { comboCancelAt: .31, evadeCancelAt: .29 }),
     attack(sequence('rapier_sheath_return', '拨鞘回锋', parry, jab), 'special', 0.72,
-      { blocksProjectile: true, ultimateGainOnHit: 4 }),
-    attack(lunge, 'skill', 2.3, { ultimateGainOnHit: 8 }),
+      { comboCancelAt: .71, evadeCancelAt: .66, blocksProjectile: true, ultimateGainOnHit: 4 }),
+    attack(lunge, 'skill', 2.3, { comboCancelAt: .55, evadeCancelAt: .51, ultimateGainOnHit: 8 }),
     attack(sequence('rapier_triple_finish', '三点连星', jab, jab, lunge), 'ultimate', 7.5,
-      { heavyBreak: true })),
+      { comboCancelAt: 1.18, evadeCancelAt: 1.09, heavyBreak: true })),
   buildPistolKit(),
   kit('长弓', '#86EFCA', 0.92, 9, bow('bow_idle'),
-    attack(quickArrow, 'light', 0, { delivery: 'projectile', projectile: shaft }),
+    attack(quickArrow, 'light', 0, { comboCancelAt: .47, evadeCancelAt: .44, delivery: 'projectile', projectile: shaft }),
     attack(sequence('bow_fork', '分岔双矢', quickArrow), 'special', 0.8,
-      { delivery: 'projectile', projectile: { ...shaft, fanAnglesRad: [-0.10, 0.10] }, ultimateGainOnHit: 5 }),
-    attack(arrow, 'skill', 2.6, { delivery: 'projectile', projectile: shaft, forcesRetreat: true, ultimateGainOnHit: 8 }),
+      { comboCancelAt: .47, evadeCancelAt: .44, delivery: 'projectile', projectile: { ...shaft, fanAnglesRad: [-0.10, 0.10] }, ultimateGainOnHit: 5 }),
+    attack(arrow, 'skill', 2.6, { comboCancelAt: .47, evadeCancelAt: .44, delivery: 'projectile', projectile: shaft, forcesRetreat: true, ultimateGainOnHit: 8 }),
     attack(sequence('bow_full_draw_finish', '满引封径', draw, quickArrow, arrow), 'ultimate', 8.5,
-      { delivery: 'projectile', projectile: { ...shaft, fanAnglesRad: [-0.19, 0, 0.19] }, forcesRetreat: true })),
+      { comboCancelAt: 1.29, evadeCancelAt: 1.20, delivery: 'projectile', projectile: { ...shaft, fanAnglesRad: [-0.19, 0, 0.19] }, forcesRetreat: true })),
 ];

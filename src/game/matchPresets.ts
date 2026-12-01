@@ -4,6 +4,7 @@
  */
 
 import type { FighterConfig } from '../arena/types.js';
+import { getCreatureProfile, type CreatureId } from '../arena/creatureKits.js';
 import {
   buildArchetypeForLevel,
   clampPlayerLevel,
@@ -340,6 +341,23 @@ export const DEBUG_STAGE_PRESETS: readonly MatchPreset[] = [
         teamColorHex: '#ff7b54',
         bodyTintHex: '#6c494d',
       },
+    ],
+  },
+  {
+    id: 'wildlife_trial',
+    name: '异兽试炼 · 三兽同场',
+    arenaLabel: '遗址笼 10m · 1v3',
+    summary: '横移避开铜角，贴进盏菇震环的空心，留意晶蜥展开的尾扇',
+    arenaRadius: 10,
+    fighters: [
+      { ...DEFAULT_MATCH_PRESET.fighters[0]!, spawn: { x: 0, z: 3.5, yaw: Math.PI } },
+      ...([
+        ['copper_ram', -3.8, .3], ['echo_cup', 2.8, 1.1], ['prism_newt', .6, -4.8],
+      ] as const satisfies readonly (readonly [CreatureId, number, number])[]).map(([species, x, z]) => ({
+        id: species, name: getCreatureProfile(species)!.name, team: 1, level: 1, weaponId: species,
+        controllerKind: 'ai' as const, spawn: { x, z, yaw: Math.atan2(-x, 3.5 - z) },
+        teamColorHex: '#ee8a78', bodyTintHex: '#746267',
+      })),
     ],
   },
 ];

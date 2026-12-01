@@ -3,6 +3,7 @@ import {
   evaluateAttribution,
   findReactivePrep,
 } from './attribution.js';
+import { injuryPace, damageMultiplier, resolveBodyDamage, TEAR_BALANCE_FRACTION, TEAR_SECONDS } from '../damageRules.js';
 import { createCombatant } from './characters.js';
 import {
   add,
@@ -253,7 +254,7 @@ export class CombatWorld {
     const n = normalize(dir);
     const woundPenalty = actor.state.vitality.woundLevel === 'crippled' ? 0.55 : 1.0;
     const slipPenalty = 1 - actor.state.balance.slipFactor * 0.45;
-    const stepVec = scale(n, actor.derived.moveSpeed * woundPenalty * slipPenalty * dt);
+    const stepVec = scale(n, actor.derived.moveSpeed * injuryPace(actor.state.vitality.scars, actor.state.vitality.tearRemaining) * woundPenalty * slipPenalty * dt);
     this.displaceCombatant(actor, stepVec);
     actor.state.spatial.facing = angleOf(n);
     actor.state.guard.guardArcCenter = actor.state.spatial.facing;
@@ -324,7 +325,8 @@ export class CombatWorld {
     );
 
     // 动作真实剑斗节拍基线 + 武器力量驾驭比 η + 远程贴身压制惩罚
-    let startupScale = 1.15 / actor.derived.speedMult;
+    const vitality = actor.state.vitality;
+    let startupScale = 1.15 / (actor.derived.speedMult * injuryPace(vitality.scars, vitality.tearRemaining));
     let recoveryScale = 1.25 / actor.derived.speedMult;
 
     if (action.sourceType === 'weapon') {
@@ -1614,6 +1616,7 @@ export class CombatWorld {
       action.specialRule.bypassRatio >= 0.7;
 
     let remainingDamage = rawImpact;
+    let reduction = victim.derived.damageReduction;
     let shieldStoppedLethal = false;
 
     // ==================== 第 2 层：偏转护盾 (Deflection Shield) ====================
@@ -1670,7 +1673,7 @@ export class CombatWorld {
           });
         } else {
           // 护盾未过载：抵消绝大部分伤害，仅渗透微弱震荡
-          remainingDamage = rawImpact * (1 - shield.mitigationRatio);
+          remainingDamage = rawImpact * damageMultiplier(shield.reduction);
           shieldStoppedLethal = true;
           this.emit({
             kind: 'shield_absorbed',
@@ -1698,37 +1701,47 @@ export class CombatWorld {
 
       if (effectivePen < effectiveArmor + 0.25) {
         const mitigation = clamp((effectiveArmor + 0.25 - effectivePen) * 0.55, 0.08, 0.65);
-        const beforeArmor = remainingDamage;
-        remainingDamage *= 1 - mitigation;
-        if (!shieldStoppedLethal && beforeArmor - remainingDamage >= 4) {
+        const armorPrevented = remainingDamage * (damageMultiplier(reduction) - damageMultiplier(reduction + mitigation));
+        reduction += mitigation;
+        if (!shieldStoppedLethal && armorPrevented >= 4) {
           this.emit({
             kind: 'armor_mitigated',
             actorId: attacker.id,
             targetId: victim.id,
-            summary: `🛡【护甲卸力】${victim.name} 护甲减免了 ${(mitigation * 100).toFixed(0)}% 伤害（护甲完整度 ${armor.integrity.toFixed(0)}/${armor.maxIntegrity}）`,
+            summary: `🛡【护甲卸力】${victim.name} 护甲卸去 ${armorPrevented.toFixed(1)} 点伤害（护甲完整度 ${armor.integrity.toFixed(0)}/${armor.maxIntegrity}）`,
           });
         }
       }
     }
 
-    // 若护盾未过载且仅微弱震荡渗透，只扣少量血、不挂重伤/绝杀
-    if (shieldStoppedLethal) {
-      v.hp = Math.max(1, v.hp - remainingDamage);
-      return;
-    }
 
     // ==================== 第 4 层：血肉生命与真实创伤 (HP & Wounds) ====================
     // 谷底收束绝杀对常规破盾单位造成毁灭性斩杀；对 Boss 造成阶段性大额重创（需多轮破盾与布局击杀）
-    if (report.isConvergenceKill) {
+    if (!shieldStoppedLethal && report.isConvergenceKill) {
       remainingDamage = victim.isBoss
         ? Math.min(v.maxHp * 0.18, Math.max(remainingDamage * 1.35, v.maxHp * 0.12))
         : Math.max(remainingDamage * 2.1, v.hp);
-    } else if (victim.isBoss) {
+    } else if (!shieldStoppedLethal && victim.isBoss) {
       remainingDamage = Math.min(remainingDamage, v.maxHp * 0.11);
     }
 
     const prevRatio = v.hp / v.maxHp;
-    const finalDmg = Math.max(1, Math.round(remainingDamage * (1 - victim.derived.woundResistance * 0.35)));
+    const { damage: finalDmg, injury } = resolveBodyDamage(remainingDamage, reduction, victim.derived.scarThreshold, v.scars);
+    if (injury === 'scar') {
+      v.scars++;
+      this.emit({ kind: 'scar_inflicted', actorId: attacker.id, targetId: victim.id, summary: `${victim.name} 伤痕 ×${v.scars}` });
+      return;
+    }
+    if (injury === 'tear') {
+      v.tearRemaining = TEAR_SECONDS;
+      victim.state.balance.stability = Math.max(0, victim.state.balance.stability - TEAR_BALANCE_FRACTION);
+      this.emit({ kind: 'scar_torn', actorId: attacker.id, targetId: victim.id, summary: `${victim.name} 伤痕撕裂` });
+    }
+    if (finalDmg === 0) return;
+    if (shieldStoppedLethal && injury !== 'tear') {
+      v.hp = Math.max(1, v.hp - finalDmg);
+      return;
+    }
     v.hp = Math.max(0, v.hp - finalDmg);
     const hpRatio = v.hp / v.maxHp;
 
@@ -1758,7 +1771,7 @@ export class CombatWorld {
     let severity: Exclude<WoundLevel, 'unscathed'> = 'grazed';
     let region: 'limb' | 'torso' | 'vital' = 'limb';
 
-    if (v.hp <= 0 || (!victim.isBoss && report.isConvergenceKill)) {
+    if (v.hp <= 0 || (!shieldStoppedLethal && !victim.isBoss && report.isConvergenceKill)) {
       severity = 'lethal';
       region = 'vital';
       v.hp = 0;
@@ -1803,7 +1816,7 @@ export class CombatWorld {
       kind: 'wound_inflicted',
       actorId: attacker.id,
       targetId: victim.id,
-      summary: `🩸${sevLabel} ${attacker.name}「${action.name}」实打实伤及 ${victim.name} 血肉 -${finalDmg} HP (${v.hp}/${v.maxHp})（${reason}）`,
+      summary: `🩸${sevLabel} ${attacker.name}「${action.name}」实打实伤及 ${victim.name} 血肉 -${finalDmg.toFixed(1)} HP (${v.hp.toFixed(1)}/${v.maxHp})（${reason}）`,
       data: { severity, damage: finalDmg, hp: v.hp, maxHp: v.maxHp, woundLevel: v.woundLevel, echoTier: report.echoTier },
     });
 
@@ -1912,6 +1925,7 @@ export class CombatWorld {
 
   private updateCombatantTimers(c: Combatant, dt: number): void {
     const s = c.state;
+    s.vitality.tearRemaining = Math.max(0, s.vitality.tearRemaining - dt);
     const isCrippled = s.vitality.woundLevel === 'crippled';
 
     // 稳态自然恢复（脚跟未稳倒计时结束后才加快恢复）

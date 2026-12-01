@@ -41,7 +41,8 @@ export interface DerivedStats {
   maxIntentNodes: number;
   maxSpirit: number;
   maxFormIntegrity: number;
-  woundResistance: number;
+  damageReduction: number;
+  scarThreshold: number;
   prepSaveBonus: number;
   perceptionAccuracy: number;
   feintPotency: number;
@@ -393,8 +394,8 @@ export interface DeflectionShieldState {
   /** 当前偏转护盾剩余能量 */
   current: number;
   max: number;
-  /** 偏转护盾未过载时的伤害抵消比例（例如 0.85 表示抵消 85% 常规杀伤） */
-  mitigationRatio: number;
+  /** 护盾减伤比例，按 1 / (1 + 比例) 结算。 */
+  reduction: number;
   /** 「力大砖飞」单次强穿阈值：单招冲击×余波超过此值时，可无视未过载护盾强行凿穿！ */
   bruteBypassThreshold: number;
   /** 护盾过载宕机剩余时间（秒），>0 时护盾完全失效且承受易伤窗口 */
@@ -441,6 +442,8 @@ export interface VitalityState {
   woundLevel: WoundLevel;
   /** 累计轻创计数 */
   grazeCount: number;
+  scars: number;
+  tearRemaining: number;
   wounds: WoundRecord[];
   spirit: number;
   maxSpirit: number;
@@ -575,8 +578,11 @@ export interface ResonanceProfile {
 }
 
 export interface DefenseLoadout {
+  /** @deprecated 旧配置兼容字段，角色生命上限恒为 100。 */
   maxHp?: number;
   shieldMax?: number;
+  shieldReduction?: number;
+  /** @deprecated 老版本用实际吸收份额表示护盾强度。 */
   shieldMitigation?: number;
   shieldBruteBypassThreshold?: number;
   shieldOverloadDuration?: number;
@@ -661,6 +667,8 @@ export type CombatEventKind =
   | 'armor_mitigated'
   | 'heal_resolved'
   | 'heal_interrupted'
+  | 'scar_inflicted'
+  | 'scar_torn'
   | 'wound_inflicted'
   | 'resonance_cast'
   | 'resonance_resisted'

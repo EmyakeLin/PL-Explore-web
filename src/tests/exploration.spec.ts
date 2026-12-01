@@ -4,6 +4,7 @@ import { ExpeditionRun } from '../game/expeditionRun.js';
 import { DEFAULT_MATCH_PRESET } from '../game/matchPresets.js';
 import { ArenaWorld, rest } from '../arena/index.js';
 import { getCreatureProfile } from '../arena/creatureKits.js';
+import { creatureController } from '../game/creatureController.js';
 
 describe('连续探索楼层', () => {
   it('空洞在路口才生成；回头、远望和重复经过已用接口均不重抽', () => {
@@ -78,12 +79,13 @@ describe('连续探索楼层', () => {
     try {
       const residents = run.floor.residents;
       const kinds = new Set(residents.map(r => r.humanoid ? 'patrol' : r.weapon));
-      expect(kinds).toEqual(new Set(['patrol', 'shale_crawler', 'lantern_moth']));
+      const species = ['shale_crawler', 'lantern_moth', 'copper_ram', 'echo_cup', 'prism_newt'];
+      expect(kinds).toEqual(new Set(['patrol', ...species]));
       for (const r of residents) { r.x = 1; r.z = 3; }
       run.step(1 / 60);
       const foes = run.world.getSnapshots().slice(1);
       expect(foes.filter(f => !getCreatureProfile(f.weaponId))).toHaveLength(2);
-      for (const id of ['shale_crawler', 'lantern_moth']) {
+      for (const id of species) {
         const profile = getCreatureProfile(id)!;
         expect(foes.find(f => f.weaponId === id)).toMatchObject({ maxHp: profile.hp, maxShield: 0, maxArmor: profile.armor });
       }
@@ -113,6 +115,51 @@ describe('连续探索楼层', () => {
       expect(fired).toBe(true);
     } finally {
       run.dispose();
+    }
+  });
+  it.each([
+    { species: 'copper_ram', distance: 3.6, moveX: 1, moveZ: 0 },
+    { species: 'echo_cup', distance: 2.6, moveX: 0, moveZ: -1 },
+    { species: 'prism_newt', distance: 5.6, moveX: 1, moveZ: 0 },
+  ])('$species 的第一招命中原地目标，读到前摇后可以走出判定', ({ species, distance, moveX, moveZ }) => {
+    for (const respond of [false, true]) {
+      const world = new ArenaWorld();
+      const [hero, foe] = DEFAULT_MATCH_PRESET.fighters;
+      const profile = getCreatureProfile(species)!;
+      let started = false, finished = false, fanDirections: number[] = [];
+      try {
+        world.spawnFighter({ ...hero!, spawn: { x: 0, z: distance, yaw: 0 } }, {
+          kind: 'player', update: (self, all) => {
+            const cmd = rest(self.yaw);
+            if (respond && all[1]?.activeMove) {
+              // Stop inside the hollow / in the first gap of the fan, or just outside the charge lane.
+              if (self.x < 1) cmd.moveX = moveX;
+              if (self.z > 1.05) cmd.moveZ = moveZ;
+            }
+            return cmd;
+          },
+        });
+        world.spawnFighter({ ...foe!, weaponId: species, spawn: { x: 0, z: 0, yaw: 0 } },
+          creatureController(profile, world));
+        for (let i = 0; i < 300 && !finished; i++) {
+          const frame = world.step(1 / 60);
+          const attack = frame.fighters[1]!.activeMove;
+          started ||= !!attack;
+          if (frame.projectiles.length && !fanDirections.length) {
+            fanDirections = frame.projectiles.map(p => Math.atan2(p.vx, p.vz)).sort((a, b) => a - b);
+          }
+          finished = started && !attack && !frame.projectiles.length;
+          if (finished) expect(frame.matchStats.hitsTaken).toBe(respond ? 0 : 1);
+        }
+        expect(finished).toBe(true);
+        if (species === 'prism_newt') {
+          expect(fanDirections).toHaveLength(3);
+          expect(fanDirections[0]).toBeLessThan(fanDirections[1]!);
+          expect(fanDirections[1]).toBeLessThan(fanDirections[2]!);
+        }
+      } finally {
+        world.dispose();
+      }
     }
   });
   it('普通巡守即使收到终结技或共鸣技能指令也无法施放', () => {
@@ -259,13 +306,13 @@ describe('连续探索楼层', () => {
       }
       const end = metres(run.floor.markers.find((m) => m.kind === 'exit')!);
       const initial = run.world.getSnapshots()[0]!;
-      run.world.restoreTraveller({ ...initial, hp: 37, armor: 2 });
+      run.world.restoreTraveller({ ...initial, hp: 37, armor: 2, scars: 4, tearRemaining: 3.5 });
       run.world.warpTraveller(end.x, end.z);
       run.interact();
       expect(run.floor.floor).toBe(2);
       expect(run.floor.pieces.length).toBe(1);
       expect(run.world.getSnapshots()[0]!.hp).toBe(37);
-      expect(run.world.getSnapshots()[0]!.armor).toBe(2);
+      expect(run.world.getSnapshots()[0]).toMatchObject({ armor: 2, scars: 4, tearRemaining: 3.5 });
     } finally {
       run.dispose();
     }

@@ -56,6 +56,8 @@ export interface CharacterSheetHudState {
 }
 
 export interface CharacterSheetHitTargets {
+  previousWeapon: HudRect;
+  nextWeapon: HudRect;
   panelRect: HudRect;
   closeRect: HudRect;
   applyRect: HudRect;
@@ -270,6 +272,8 @@ export class GameHudCanvas {
       closeRect,
       applyRect,
       resetRect,
+      previousWeapon: { x: rightEdge - 189, y: panelY + 116, w: 28, h: 24 },
+      nextWeapon: { x: rightEdge - 28, y: panelY + 116, w: 28, h: 24 },
       levelStepButtons,
       levelPresetButtons,
       enemySyncRect,
@@ -287,7 +291,9 @@ export class GameHudCanvas {
     const gapX = 14;
     const gapY = 12;
     const cardH = 76;
-    const headerH = 92;
+    const kits = listWeaponKits();
+    const weaponColumns = Math.max(1, Math.floor((panelW - 104 - padX) / 105));
+    const headerH = 92 + (Math.ceil(kits.length / weaponColumns) - 1) * 28;
     const footerH = 38;
     const panelH = headerH + rows * cardH + Math.max(0, rows - 1) * gapY + footerH;
     const panelX = Math.round((this.width - panelW) * 0.5);
@@ -300,17 +306,10 @@ export class GameHudCanvas {
       h: 26,
     };
 
-    const weaponDefs = listWeaponKits().map((kit) => {
-      const label = kit.displayName;
-      const w = Math.max(66, label.length * 14 + 28);
-      return { weaponId: kit.weaponId, label, w };
-    });
-    let wx = panelX + 104;
-    const wy = panelY + 54;
-    const weaponButtons = weaponDefs.map((d) => {
-      const rect: HudRect = { x: wx, y: wy, w: d.w, h: 24 };
-      wx += d.w + 8;
-      return { weaponId: d.weaponId, label: d.label, rect };
+    const weaponButtons = kits.map((kit, i) => {
+      const rect = { x: panelX + 104 + i % weaponColumns * 105,
+        y: panelY + 54 + Math.floor(i / weaponColumns) * 28, w: 98, h: 24 };
+      return { weaponId: kit.weaponId, label: kit.displayName, rect };
     });
 
     const cardW = (panelW - padX * 2 - gapX) / cols;
@@ -752,6 +751,8 @@ export class GameHudCanvas {
       ctx.fill();
     }
 
+    this.drawScarStatus(enemy, x + barW - 10, hpY + 9);
+
     // 3. 居中细架势条
     const py = hpY + 16;
     const poiseW = barW * 0.68;
@@ -772,6 +773,18 @@ export class GameHudCanvas {
       ctx.font = '600 11px "Microsoft YaHei", sans-serif';
       drawCrispText(ctx, enemy.activeMove.name, this.width * 0.5, py + 17, '#ffd782', 2.8);
     }
+  }
+
+  private drawScarStatus(f: FighterSnapshot, right: number, baseline: number): void {
+    if (!f.scars) return;
+    const seconds = Math.ceil(f.tearRemaining ?? 0);
+    const status = seconds > 0 ? `伤痕 ×${f.scars} · 撕裂 ${seconds}s` : `伤痕 ×${f.scars}`;
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.textAlign = 'right';
+    ctx.font = '700 10px "Microsoft YaHei", sans-serif';
+    drawCrispText(ctx, status, right, baseline, seconds > 0 ? '#ffb0a4' : '#ffe0b5', 2.5);
+    ctx.restore();
   }
 
   private drawPlayerVitalCluster(
@@ -852,6 +865,8 @@ export class GameHudCanvas {
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'left';
     ctx.fillText(`${Math.ceil(player.hp)} / ${player.maxHp}`, baseX + 10, hpY + 9.8);
+
+    this.drawScarStatus(player, baseX + barW - 10, hpY + 9.8);
 
     // 3. 平衡值条（金：归零即失衡破防）
     const bpY = hpY + 16;
@@ -934,7 +949,8 @@ export class GameHudCanvas {
     }
     // 已保存的旧回放帧仅存有终结技剩余秒数。
     const ultimate = player.ultimateEnergy ?? 100 * (1 - player.ultimateCd / Math.max(.01, player.ultimateMaxCd));
-    const ultimateStatus = ultimate >= 100 ? '就绪' : player.activeMove?.slot === 'ultimate' ? '执行中'
+    const recallOnE = player.weaponId === 'vector_duals' && player.weaponState.offhandDeployed && player.activeMove?.slot !== 'ultimate';
+    const ultimateStatus = recallOnE ? '召回免耗' : ultimate >= 100 ? '就绪' : player.activeMove?.slot === 'ultimate' ? '执行中'
       : (player.ultimateRecoverySec ?? player.ultimateMaxCd) + ' 秒基础';
     this.drawEnergyMeter(baseX, baseY + 107, barW, 'E  ' + player.ultimateMoveLabel, ultimateStatus, ultimate, '#ffd08b');
     if (player.weaponOrder?.length > 1) {
@@ -1237,7 +1253,7 @@ export class GameHudCanvas {
     ctx.font = '600 11px "Microsoft YaHei", sans-serif';
     drawCrispText(
       ctx,
-      `点击任意关卡卡片立即加载开局  ·  数字键 1-${stageSelect.presets.length} 快速选关  ·  F4 / Esc 关闭`,
+      `点击关卡卡片立即开局  ·  数字键 1–9 / 0 快速选关  ·  F4 / Esc 关闭`,
       panel.x + panel.w * 0.5,
       panel.y + panel.h - 14,
       '#94a3b8',
@@ -1389,6 +1405,14 @@ export class GameHudCanvas {
       2.6,
     );
 
+    for (const [rect, label] of [[targets.previousWeapon, '←'], [targets.nextWeapon, '→']] as const) {
+      this.drawPillButton(rect, label, hov(rect), false, '#5be6ff', 'rgba(14,52,72,.92)', '#8ceeff');
+    }
+    ctx.textAlign = 'center';
+    ctx.font = '700 12px "Microsoft YaHei", sans-serif';
+    drawCrispText(ctx, `武器 · ${weaponName}`, (targets.previousWeapon.x + 28 + targets.nextWeapon.x) / 2,
+      infoY, '#8ceeff', 2.6);
+
     // 左栏：7 维属性行
     for (const row of targets.attrRows) {
       const meta = ATTRIBUTE_META[row.key];
@@ -1530,7 +1554,7 @@ export class GameHudCanvas {
     };
 
     drawSectionTitle('一 · 角色本体生存条（即时追溯）', '#63e6be');
-    drawStatRow('生命值上限 HP', `${derived.maxHp}  (+${2 * build.attributes.constitution}/级)`, '#38d9a9');
+    drawStatRow('生命值上限 HP', `${derived.maxHp} · 体质减伤比 ${Math.round(derived.damageReduction * 100)}%`, '#38d9a9');
     drawStatRow(
       '平衡值上限 BP',
       `${derived.maxPoise}  (+${2 * (build.attributes.perception + build.attributes.lightcoreResilience)}/级)`,
@@ -1580,8 +1604,8 @@ export class GameHudCanvas {
       '#ff8fab',
     );
     drawStatRow(
-      '强控失衡时长 / 形态缓冲',
-      `${Math.round(derived.controlDurationScale * 100)}%  ·  ${derived.fleshMorphicBuffer >= 0 ? '-' : '+'}${Math.abs(derived.fleshMorphicBuffer * 100).toFixed(1)}%直伤`,
+      '强控失衡时长 / 免伤阈值',
+      `${Math.round(derived.controlDurationScale * 100)}%  ·  < ${derived.scarThreshold}`,
       '#63e6be',
     );
 
@@ -1590,7 +1614,7 @@ export class GameHudCanvas {
     ctx.font = '600 11px "Microsoft YaHei", sans-serif';
     drawCrispText(
       ctx,
-      '说明：点选 [+2/+1] 切换出身加成，点 [-/+] 自由构筑；未用完购点亦可直接开打测试',
+      '↑↓ 选流派　←→ 选首发武器　点击 +2 / +1 调整出身',
       panel.x + padX,
       panel.y + panel.h - 19,
       '#94a3b8',

@@ -315,6 +315,27 @@ export function setObjectEnergyGlow(
 ): void {
   if (!root) return;
   const col = new THREE.Color(colorHex);
+  if (root.userData.independentEnergy) {
+    root.userData.energy = energy;
+    root.userData.energyPhase = phase;
+    root.userData.energyColor = col;
+    // Per-draw uniforms avoid cloning fourteen cel materials per hand. A planted
+    // blade stays dark while the other hand's nozzles and blade edge fire.
+    if (!root.userData.energyHookBound) {
+      root.traverse(mesh => {
+        if (!(mesh instanceof THREE.Mesh) || mesh.userData.__isOutline || mesh.userData.__isShadow) return;
+        mesh.onBeforeRender = (_r, _s, _c, _g, mat) => {
+          if (!(mat instanceof THREE.ShaderMaterial) || !mat.uniforms.uEnergy) return;
+          mat.uniforms.uEnergy.value = root.userData.energy;
+          mat.uniforms.uPhase!.value = root.userData.energyPhase;
+          mat.uniforms.uEnergyCol!.value.copy(root.userData.energyColor);
+          mat.uniformsNeedUpdate = true;
+        };
+      });
+      root.userData.energyHookBound = true;
+    }
+    return;
+  }
   root.traverse((obj) => {
     if (!(obj instanceof THREE.Mesh) || obj.userData.__isOutline || obj.userData.__isShadow) return;
     const mats = Array.isArray(obj.material) ? obj.material : [obj.material];

@@ -2,8 +2,10 @@
  * 光点计划：八角笼 — 通用多角色实时战斗核心类型（严格数据驱动，零角色硬编码）
  */
 
+import { CHARACTER_HP, constitutionReduction, scarThreshold } from '../damageRules.js';
 import type * as THREE from 'three';
 import type { KinematicFrame, KinematicMoveSpec } from '../render/swingRig.js';
+import type { AttackPoseTransition } from './attackPose.js';
 import {
   attributeModifier,
   clampPlayerLevel,
@@ -37,7 +39,7 @@ export interface BaseCombatStats {
   attributes: SevenAttributes;
   /** 制式防护装备（偏转护盾 & 物理护甲属于制式装备范畴，与形态韧性无关） */
   gear: StandardGearLoadout;
-  /** 生命值上限：100 + (lv - 1) × 2 × 体质 */
+  /** 角色生命值恒为 100 */
   maxHp: number;
   /** 偏转护盾上限（纯制式装备） */
   maxShield: number;
@@ -73,8 +75,9 @@ export interface BaseCombatStats {
   valleyThresholdShift: number;
   clashRecoveryMult: number;
   allyComboMult: number;
-  /** 形态韧性带来的光点形态群肉体缓冲（仅作用于破盾后的血肉直伤，与偏转护盾无关） */
-  fleshMorphicBuffer: number;
+  /** 体质提供的血肉减伤比例 */
+  damageReduction: number;
+  scarThreshold: number;
   /** 形态韧性带来的强控与失衡时长缩放 */
   controlDurationScale: number;
   /** 体质带来的受击硬直时长缩放 */
@@ -90,7 +93,7 @@ function clampStat(v: number, min: number, max: number): number {
 
 /**
  * 按完整七维属性、等级（1~25）与制式防护装备推导角色实时战斗数值。
- * - 生命值：100 + (lv - 1) × 2 × 体质
+ * - 角色生命值恒为 100
  * - 平衡值（maxPoise）：100 + (lv - 1) × (2 × 感知 + 2 × 形态韧性)
  * - 偏转护盾 & 物理护甲：严格来自制式装备，与形态韧性完全解耦
  */
@@ -110,7 +113,7 @@ export function computeStatsForBuild(
   const mCha = attributeModifier(attrs.charisma);
   const mLr = attributeModifier(attrs.lightcoreResilience);
 
-  const maxHp = 100 + (lv - 1) * (2 * attrs.constitution);
+  const maxHp = CHARACTER_HP;
   const maxPoise = 100 + (lv - 1) * (2 * attrs.perception + 2 * attrs.lightcoreResilience);
   const levelAtkScale = 1.0 + (lv - 1) * 0.24;
   const levelBalScale = 1.0 + (lv - 1) * 0.48;
@@ -154,7 +157,8 @@ export function computeStatsForBuild(
     valleyThresholdShift: Number(clampStat(mCha * 0.012, -0.02, 0.06).toFixed(3)),
     clashRecoveryMult: Number(clampStat(1 + mCha * 0.12, 0.76, 1.65).toFixed(3)),
     allyComboMult: Number(clampStat(1 + mCha * 0.10, 0.80, 1.55).toFixed(3)),
-    fleshMorphicBuffer: Number(clampStat(mLr * 0.025, -0.05, 0.13).toFixed(3)),
+    damageReduction: constitutionReduction(attrs.constitution),
+    scarThreshold: scarThreshold(attrs.lightcoreResilience),
     controlDurationScale: Number(clampStat(1 - mLr * 0.055, 0.70, 1.15).toFixed(3)),
     hitstunScale: Number(clampStat(1 - mCon * 0.035, 0.82, 1.10).toFixed(3)),
     maxFormIntegrity: Math.min(20, Math.max(1, Math.floor(attrs.lightcoreResilience))),
@@ -341,6 +345,8 @@ export interface EchoFlashInstance {
 }
 
 export interface CombatMoveDef {
+  /** The attack an opponent can extrapolate while the visible opening is shared. */
+  apparentOpening?: { until: number; move: CombatMoveDef };
   ultimateGainOnHit?: number;
   id: string;
   name: string;
@@ -357,6 +363,8 @@ export interface CombatMoveDef {
   knockback: number;
   /** 允许衔接下一段轻击或新招式的时刻（秒） */
   comboCancelAt: number;
+  /** Optional final phase time for reserving a combo branch before returning to stance. */
+  comboInputUntil?: number;
   /** 允许闪避取消的时刻（秒） */
   evadeCancelAt: number;
   /** 真实前冲积分截止时刻（秒，收招不倒退） */
@@ -446,6 +454,7 @@ export interface WeaponCombatKit {
   getStateBadge?(state: Readonly<WeaponBlackboard>): WeaponStateBadge | null;
   /** 非攻击状态（待机/移动/格挡/闪避/受击/破防/倒地）的武器与身姿解算 */
   evalLocomotionFrame(params: {
+    weaponDefense?: boolean;
     state: Exclude<FighterStateKind, 'attack'>;
     weaponState: Readonly<WeaponBlackboard>;
     time: number;
@@ -481,6 +490,8 @@ export interface FighterConfig {
 }
 
 export interface FighterInput {
+  /** Ground point selected for a targeted placement during bullet time. */
+  groundAim?: { x: number; z: number };
   /** Opponent tracked by an automatic attack until its buffered start. */
   targetId?: string;
   defensePressed?: boolean;
@@ -555,6 +566,8 @@ export interface FighterSnapshot {
   hp: number;
   maxHp: number;
   hpTrail: number;
+  scars?: number;
+  tearRemaining?: number;
   /** 四层防御：第 2 层偏转护盾 & 过载宕机窗 */
   shield: number;
   maxShield: number;
@@ -618,17 +631,24 @@ export interface FighterSnapshot {
   immobilizedDuration: number;
   immobilizedColorHex?: string;
   kinematicFrame: KinematicFrame;
+  attackTransition?: AttackPoseTransition;
   wallDist: number;
 }
 
 export interface WorldVfxPulse {
   id: number;
+  sound?: 'graze' | 'twin_cut' | 'flank_right' | 'flank_left' | 'grip';
+  /** Horizontal tangent of a blade-driven directional contact effect. */
+  tangentYaw?: number;
   kind:
     | 'hit_spark'
+    | 'vector_hit'
+    | 'vector_grip'
     | 'parry_spark'
     | 'clash_spark'
     | 'guard_spark'
     | 'shock_ring'
+    | 'vector_cleave'
     | 'perfect_evade'
     | 'telegraph_flash';
   pos: THREE.Vector3;

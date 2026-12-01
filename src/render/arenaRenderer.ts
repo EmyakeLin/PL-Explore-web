@@ -13,7 +13,11 @@ import { buildExpeditionMesh } from './explorationTerrain.js';
 import { CreatureModel, isCreature } from './expeditionCreatures.js';
 import type { ExplorationFloor } from '../game/exploration.js';
 import type { ArenaFrameOutput } from '../arena/arenaWorld.js';
+import { isVectorAttack, vectorPinnedMatrix } from '../arena/vectorDualsMotion.js';
+import { VectorBladeTrails, vectorEffectsFrame } from '../weapons/vector_duals/visualTrails.js';
+import { VectorAnchorGuide } from '../weapons/vector_duals/visualRange.js';
 import type { EchoArcSamplePoint, EchoFlashInstance, FighterSnapshot, WorldVfxPulse } from '../arena/types.js';
+import { attackHeadYaw, connectGrip, poseWeight } from '../arena/attackPose.js';
 import type { VfxCueSlot } from './actionTypes.js';
 import { cloneAsEchoGhost, createCelMaterial, setObjectEnergyGlow, SHARED_LIGHT_DIR } from './celMaterial.js';
 import {
@@ -34,6 +38,9 @@ interface ActorVisualSlot {
   creature?: CreatureModel;
   rig: CharacterRigInstance | null;
   weapon: LoadedWeaponRig | null;
+  parkedOffhand?: THREE.Group;
+  vectorTrails?: VectorBladeTrails;
+  anchorGuide?: VectorAnchorGuide;
   loading: boolean;
   bodyMaterials: THREE.ShaderMaterial[];
   baseColors: THREE.Color[];
@@ -101,6 +108,7 @@ export class ArenaRenderer {
     }
   }
   private readonly slots = new Map<string, ActorVisualSlot>();
+  private parkedBladeModel?: Promise<THREE.Group | null>;
   private readonly echoVisuals = new Map<number, EchoVisualInstance>();
 
   private readonly raycaster = new THREE.Raycaster();
@@ -485,6 +493,7 @@ export class ArenaRenderer {
   }
 
   private releaseSlot(slot: ActorVisualSlot): void {
+    slot.anchorGuide?.dispose();
     this.actorsRoot.remove(slot.root);
     this.slots.delete(slot.id);
     for (const marker of [slot.ringMesh, slot.facingChevron, slot.guardDome]) {
@@ -574,6 +583,37 @@ export class ArenaRenderer {
     };
   }
 
+  private showParkedOffhand(slot: ActorVisualSlot, f: FighterSnapshot): void {
+    const stowed = f.stowedWeaponStates?.vector_duals;
+    const deployed = f.weaponId !== 'vector_duals' && !!stowed?.offhandDeployed &&
+      typeof stowed.offhandX === 'number' && typeof stowed.offhandZ === 'number';
+    if (!deployed) {
+      if (slot.parkedOffhand) slot.parkedOffhand.visible = false;
+      return;
+    }
+    if (!slot.parkedOffhand) {
+      // Replays may start with the other weapon already equipped.
+      const holder = new THREE.Group();
+      holder.matrixAutoUpdate = false;
+      slot.root.add(holder);
+      slot.parkedOffhand = holder;
+      this.parkedBladeModel ??= this.models.createWeaponInstance('vector_duals').then(rig => rig.rawSheathGroup);
+      void this.parkedBladeModel.then(model => {
+        if (model && this.slots.get(slot.id) === slot) {
+          const blade = model.clone(true);
+          setObjectEnergyGlow(blade, 0, 0);
+          holder.add(blade);
+        }
+      });
+    }
+    const parked = slot.parkedOffhand;
+    parked.matrix.copy(slot.root.matrixWorld).invert().multiply(vectorPinnedMatrix(
+      Number(stowed.offhandX), Number(stowed.offhandZ), Number(stowed.offhandYaw ?? 0),
+    ));
+    parked.matrixWorldNeedsUpdate = true;
+    parked.visible = true;
+  }
+
   private isDescendantOf(node: THREE.Object3D, ancestor: THREE.Object3D): boolean {
     let cur: THREE.Object3D | null = node;
     while (cur) {
@@ -601,7 +641,7 @@ export class ArenaRenderer {
 
     const neckTop = new THREE.Vector3(0, 1.04, 0).applyMatrix4(bodyRenderM);
     const headPos = new THREE.Vector3(neckTop.x, neckTop.y + 0.28, neckTop.z);
-    const headYaw = Math.abs(frame.bodyYaw) > 1.8 ? frame.bodyYaw : frame.bodyYaw * 0.36;
+    const headYaw = attackHeadYaw(frame);
     const headPitch = frame.bodyPitch * 0.42 + (frame.slashActive ? 0.04 : 0);
     const headRoll = frame.bodyRoll * 0.50;
     const headM = new THREE.Matrix4()
@@ -660,6 +700,14 @@ export class ArenaRenderer {
       slot.root.rotation.y = f.yaw;
       slot.creature?.update(f);
       slot.root.updateMatrixWorld(true);
+      this.showParkedOffhand(slot, f);
+      if (!slot.anchorGuide && f.controllerKind === 'player' && f.weaponId === 'vector_duals') {
+        slot.anchorGuide = new VectorAnchorGuide();
+        slot.root.add(slot.anchorGuide.group);
+      }
+      slot.anchorGuide?.update(f);
+      if (f.weaponId === 'vector_duals') slot.vectorTrails ??= new VectorBladeTrails();
+      slot.vectorTrails?.render(f, frameOut.matchStats.elapsedSec + frameOut.matchEndElapsed, this.vfx, this.camera.position);
 
       const kf = f.kinematicFrame;
       const { bodyRenderM, headM } = this.computeBodyAndHeadMatrices(kf);
@@ -686,6 +734,7 @@ export class ArenaRenderer {
 
       // 受击闪白、极限闪避高亮与大招霸体蚀紫金光环反馈
       const isUltCasting = f.state === 'attack' && f.activeMove?.slot === 'ultimate';
+      const isVectorUlt = isUltCasting && f.weaponId === 'vector_duals';
       const flashRatio = clamp01(f.hitFlashTimer / 0.11);
       const evadeGlow = clamp01(f.perfectEvadeFlash / 0.42) * 0.55;
       const ultAura = isUltCasting ? 0.42 + 0.22 * (0.5 + 0.5 * Math.sin(this.shakeSeed * 0.28)) : 0;
@@ -699,6 +748,10 @@ export class ArenaRenderer {
             lerp(baseEm.g, 0.96, flashRatio),
             lerp(baseEm.b, 0.90, flashRatio),
           );
+        } else if (isVectorUlt) {
+          em.copy(baseEm);
+          em.g += .10 * ultAura;
+          em.b += .06 * ultAura;
         } else if (ultAura > 0.01) {
           em.setRGB(
             lerp(baseEm.r, 0.85, ultAura),
@@ -732,7 +785,7 @@ export class ArenaRenderer {
         const rm = slot.ringMesh.material as THREE.MeshBasicMaterial;
         if (isUltCasting) {
           const pulse = 0.5 + 0.5 * Math.sin(this.shakeSeed * 0.32);
-          rm.color.set(pulse > 0.5 ? '#e879f9' : '#ffd866');
+          rm.color.set(isVectorUlt ? '#65E3B4' : pulse > 0.5 ? '#e879f9' : '#ffd866');
           rm.opacity = 0.88 + 0.12 * pulse;
           const ultScale = 1.18 + 0.12 * pulse;
           slot.ringMesh.scale.set(ultScale, ultScale, 1);
@@ -740,9 +793,9 @@ export class ArenaRenderer {
           this.vfx.addImpactShockRing(
             new THREE.Vector3(f.x, 0.05, f.z),
             waveProg,
-            '#D946EF',
+            isVectorUlt ? '#37B993' : '#D946EF',
             1.45,
-            { startRadius: 0.42, width: 0.09, ringCount: 2, secondaryHex: '#FFD866', opacity: 0.85 },
+            { startRadius: 0.42, width: 0.09, ringCount: 2, secondaryHex: isVectorUlt ? '#B5F7D9' : '#FFD866', opacity: 0.85 },
           );
         } else {
           slot.ringMesh.scale.set(1, 1, 1);
@@ -766,15 +819,20 @@ export class ArenaRenderer {
         .makeTranslation(f.x, 0, f.z)
         .multiply(new THREE.Matrix4().makeRotationY(f.yaw));
       const actorRotM = new THREE.Matrix3().setFromMatrix4(actorWorldM);
+      if (f.state === 'evade' && kf.vectorJets) {
+        this.vfx.addKinematicFrameExtras(kf, { actorWorldM, stripZ: new THREE.Matrix4(), camPos: this.camera.position, time: f.stateTime });
+      }
 
       // 渲染当前招式 60 采样硬边 3渲2 刀光（优先走 VfxRegistry 语义路由色板）
       if (f.state === 'attack' && f.activeMove) {
         const move = f.activeMove;
         const t = f.moveTime;
-        const curRawZ = move.kinematic.evalFrame(t).rootPos.z;
-        const stripZ = new THREE.Matrix4().makeTranslation(0, 0, -curRawZ);
+        const authored = move.kinematic.evalFrame(t);
+        const vector = isVectorAttack(move);
+        const stripZ = new THREE.Matrix4().makeTranslation(0, 0, vector ? 0 : -authored.rootPos.z);
+        const effects = vector ? vectorEffectsFrame(authored, kf) : kf;
 
-        for (const sw of move.kinematic.slashWindows) {
+        for (const sw of vector ? [] : move.kinematic.slashWindows) {
           const tLocal = t - sw.start;
           if (tLocal <= sw.tWind + 0.003 || tLocal >= sw.tSlash + sw.trailSpan) continue;
           const tHead =
@@ -793,7 +851,9 @@ export class ArenaRenderer {
             const u = i / SAMPLES;
             const ts = lerp(tHead, tTail, u);
             const localBm = stripZ.clone().multiply(sw.sampleMatrix(ts));
-            const worldBm = actorWorldM.clone().multiply(localBm);
+            const connected = f.attackTransition
+              ? connectGrip(localBm, f.attackTransition[sw.source], poseWeight(sw.start + ts)) : localBm;
+            const worldBm = actorWorldM.clone().multiply(connected);
             const sampled = sampleSlashWindowPoints(sw, worldBm, u, rotMat);
             samples.push({
               pIn: sampled.pIn,
@@ -829,7 +889,7 @@ export class ArenaRenderer {
           );
         }
 
-        this.vfx.addKinematicFrameExtras(kf, {
+        this.vfx.addKinematicFrameExtras(effects, {
           actorWorldM,
           stripZ,
           camPos: this.camera.position,
@@ -850,31 +910,31 @@ export class ArenaRenderer {
           );
         }
 
-        if (kf.thrustLance) {
+        if (effects.thrustLance) {
           const thrustResolved = this.resolveWeaponVfxPalette(f.weaponId, 'thrust_pierce');
-          const worldOrigin = kf.thrustLance.origin.clone().applyMatrix4(actorWorldM);
-          const worldDir = kf.thrustLance.dir.clone().applyMatrix3(actorRotM).normalize();
+          const worldOrigin = effects.thrustLance.origin.clone().applyMatrix4(actorWorldM);
+          const worldDir = effects.thrustLance.dir.clone().applyMatrix3(actorRotM).normalize();
           this.vfx.addCelThrustLance(
             worldOrigin,
             worldDir,
-            kf.thrustLance.length,
-            kf.thrustLance.progress,
-            kf.thrustLance.decay,
+            effects.thrustLance.length,
+            effects.thrustLance.progress,
+            effects.thrustLance.decay,
             thrustResolved.palette ?? undefined,
           );
         }
 
-        if (kf.impactShock) {
+        if (effects.impactShock) {
           const shockAsset = this.vfxRegistry.resolveCue(
             { cue: 'impact_heavy' },
             resolveWeaponCatalogEntry(f.weaponId)?.vfxBindings,
           );
-          const worldPos = kf.impactShock.pos.clone().applyMatrix4(actorWorldM);
+          const worldPos = effects.impactShock.pos.clone().applyMatrix4(actorWorldM);
           this.vfx.addImpactShockRing(
             worldPos,
-            kf.impactShock.progress,
-            shockAsset?.palette.coreHex ?? kf.impactShock.colorHex,
-            kf.impactShock.maxRadius,
+            effects.impactShock.progress,
+            vector ? effects.impactShock.colorHex : (shockAsset?.palette.coreHex ?? effects.impactShock.colorHex),
+            effects.impactShock.maxRadius,
             {
               ringCount: 2,
               secondaryHex: shockAsset?.palette.rimHex ?? '#FFFFFF',
@@ -1257,6 +1317,14 @@ export class ArenaRenderer {
 
   private renderWorldPulse(pulse: WorldVfxPulse): void {
     const progress = clamp01(pulse.age / Math.max(0.01, pulse.duration));
+    if (pulse.kind === 'vector_grip') {
+      this.vfx.addImpactShockRing(pulse.pos, progress, pulse.colorHex, pulse.scale, { ringCount: 1 });
+      return;
+    }
+    if (pulse.kind === 'vector_cleave') {
+      this.vfx.addVectorCleave(pulse.pos, pulse.tangentYaw ?? 0, progress, this.camera.position);
+      return;
+    }
     if (pulse.kind === 'telegraph_flash') {
       // 敌方出刀前摇凌厉 3D 星芒 + 预警扩散细环（大招 scale >= 1.6 时追加双层蚀紫金圈）
       const spike = progress < 0.22 ? progress / 0.22 : clamp01(1 - (progress - 0.22) / 0.78);
@@ -1333,8 +1401,12 @@ export class ArenaRenderer {
       return;
     }
 
+    if (pulse.kind === 'vector_hit' && pulse.sound !== 'graze') {
+      this.vfx.addImpactShockRing(pulse.pos, progress, pulse.colorHex, 1.35 * pulse.scale,
+        { ringCount: 2, secondaryHex: '#E4FFF5' });
+    }
     const hitAsset = this.vfxRegistry.resolveCue({ cue: 'impact_hit' });
-    const particleCount = pulse.kind === 'parry_spark' ? 20 : 12;
+    const particleCount = pulse.sound === 'graze' ? 3 : pulse.kind === 'parry_spark' ? 20 : 12;
     this.vfx.addHitSparkBurst(
       pulse.pos,
       progress,

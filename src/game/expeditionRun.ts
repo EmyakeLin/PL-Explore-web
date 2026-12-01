@@ -7,6 +7,7 @@ import {
   type FighterSnapshot,
 } from '../arena/index.js';
 import { getCreatureProfile } from '../arena/creatureKits.js';
+import { creatureController } from './creatureController.js';
 import { ExplorationFloor, MAX_ENCOUNTER_HUMANOIDS, type ExplorationMode, type Resident } from './exploration.js';
 
 export class ExpeditionRun {
@@ -28,13 +29,14 @@ export class ExpeditionRun {
     this.floor = new ExplorationFloor(this.mode, n, this.seed);
     this.world = new ArenaWorld(1024, this.floor);
     this.world.spawnFighter({ ...this.hero, spawn: { x: 0, z: 0, yaw: Math.PI } }, this.playerController());
-    if (traveller) this.world.restoreTraveller(traveller);
+    if (traveller) this.world.restoreTraveller(traveller, true);
     this.awake.clear();
   }
   private residentController(r: Resident): FighterController {
     const profile = getCreatureProfile(r.weapon);
-    const reach = profile?.attackRange ?? 1.65;
-    const interval = profile?.interval ?? (r.champion ? 1.65 : 2.5);
+    if (profile) return creatureController(profile, this.world, this.floor);
+    const reach = 1.65;
+    const interval = r.champion ? 1.65 : 2.5;
     let nextAttack = this.world.elapsedWorldTime + 0.65;
     let attacks = 0;
     return {
@@ -71,9 +73,6 @@ export class ExpeditionRun {
           }
           attacks = next;
           nextAttack = now + interval;
-        } else if (profile?.keepDistance && distance > 0 && distance < profile.keepDistance) {
-          input.moveX = (self.x - target.x) / distance;
-          input.moveZ = (self.z - target.z) / distance;
         } else if (r.humanoid && attacks > 0 && now > nextAttack - 0.45) {
           input.guardHeld = true;
         }

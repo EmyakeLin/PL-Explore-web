@@ -245,7 +245,7 @@ export class ModelRegistry {
 
   splitWeaponScene(scene: THREE.Group, align: 'y_to_z' | 'x_to_z', sourceLabel: string): LoadedWeaponRig {
     const rawClone = scene.clone(true);
-    const rawSheathNode = rawClone.getObjectByName('Sheath');
+    const rawSheathNode = rawClone.getObjectByName('Offhand') ?? rawClone.getObjectByName('Sheath');
     let rawSheathGroup: THREE.Group | null = null;
 
     if (rawSheathNode && rawSheathNode.parent) {
@@ -258,6 +258,11 @@ export class ModelRegistry {
     const rawMainGroup = new THREE.Group();
     rawMainGroup.name = 'RawWeaponMain';
     rawMainGroup.add(rawClone);
+    if (rawSheathNode?.name === 'Offhand' && rawSheathGroup) {
+      // Both blades (and other fighters' copies) share the same GLB materials.
+      rawMainGroup.userData.independentEnergy = true;
+      rawSheathGroup.userData.independentEnergy = true;
+    }
 
     // 为旧 JSON +Z 挂点再构造一份对齐副本
     const mainGroup = this.wrapAligned(rawMainGroup.clone(true), align);

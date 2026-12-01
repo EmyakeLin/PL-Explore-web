@@ -1,0 +1,22 @@
+{
+  "protocolVersion": "0.2-draft",
+  "id": "vfx_vector_duals_jade",
+  "displayName": "苍风矢量刀光",
+  "tags": ["slash", "ribbon", "vector_duals"],
+  "palette": {
+    "shadowHex": "#194941",
+    "rimHex": "#29C892",
+    "coreHex": "#70F4BC",
+    "edgeHex": "#E6FFF4",
+    "inkHex": "#102E32",
+    "sparkAHex": "#B2FFDB",
+    "sparkBHex": "#27AF84"
+  },
+  "layers": [
+    {
+      "id": "jade_edge",
+      "kind": "cel_ribbon",
+      "params": { "styleMode": "cel_scar", "inkLine": true, "power": 1.0 }
+    }
+  ]
+}

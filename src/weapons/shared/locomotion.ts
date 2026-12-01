@@ -66,10 +66,12 @@ function makeStaggerBladePose(wobble: number): HandPose {
 
 export function createSheathedSwordLocomotion(opts: {
   evalReadyBlade: (breath: number) => HandPose;
+  /** Signed local-Y distance from the hand to the blade model origin. */
+  bladeOriginFromHandY?: number;
   evalHipSheathMatrix: (rootPos: THREE.Vector3, bodyYaw: number, bodyPitch: number, bodyRoll: number) => THREE.Matrix4;
   idleYaw: number;
 }): (params: WeaponLocomotionParams) => KinematicFrame {
-  const { evalReadyBlade, evalHipSheathMatrix, idleYaw } = opts;
+  const { evalReadyBlade, evalHipSheathMatrix, idleYaw, bladeOriginFromHandY = BLADE_GRIP_Y } = opts;
 
   return ({
     state,
@@ -164,7 +166,7 @@ export function createSheathedSwordLocomotion(opts: {
     } else {
       bladeMatrix = isSheathed
         ? sheathMatrix.clone()
-        : composeMatrix(bladePose.quat, bladePose.handPos.clone().add(rootPos), BLADE_GRIP_Y);
+        : composeMatrix(bladePose.quat, bladePose.handPos.clone().add(rootPos), bladeOriginFromHandY);
     }
 
     return {

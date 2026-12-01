@@ -3,7 +3,7 @@ import type { KinematicFrame, KinematicMoveSpec } from '../render/swingRig.js';
 import { buildPackMoveDef } from '../weapons/types.js';
 import type { ProjectileSpawnSpec, WeaponCombatKit } from './types.js';
 
-export type CreatureId = 'shale_crawler' | 'lantern_moth';
+export type CreatureId = 'shale_crawler' | 'lantern_moth' | 'copper_ram' | 'echo_cup' | 'prism_newt';
 
 export interface CreatureProfile {
   id: CreatureId;
@@ -26,7 +26,16 @@ const crawler: CreatureProfile = {
 const moth: CreatureProfile = {
   id: 'lantern_moth', name: '浮灯蛾', hp: 88, armor: 0, poise: 34, speed: 1.75, attackRange: 5.8, keepDistance: 3.8, interval: 3.1,
 };
-const profiles = new Map<string, CreatureProfile>([crawler, moth].map(profile => [profile.id, profile]));
+const ram: CreatureProfile = {
+  id: 'copper_ram', name: '铜角奔兽', hp: 132, armor: 18, poise: 58, speed: 2.15, attackRange: 3.9, interval: 3.7,
+};
+const cup: CreatureProfile = {
+  id: 'echo_cup', name: '回声盏菇', hp: 106, armor: 0, poise: 42, speed: 1.45, attackRange: 3, interval: 3.35,
+};
+const newt: CreatureProfile = {
+  id: 'prism_newt', name: '扇尾晶蜥', hp: 94, armor: 8, poise: 36, speed: 1.95, attackRange: 6, keepDistance: 4.5, interval: 3.8,
+};
+const profiles = new Map<string, CreatureProfile>([crawler, moth, ram, cup, newt].map(profile => [profile.id, profile]));
 
 export function getCreatureProfile(id: string): Readonly<CreatureProfile> | undefined {
   return profiles.get(id);
@@ -84,11 +93,61 @@ const spit: KinematicMoveSpec = {
   },
 };
 
+const crystalFan: ProjectileSpawnSpec = {
+  speed: 4.1, maxRange: 7, radius: .12, spawnForward: .35, spawnHeight: .57,
+  colorHex: '#7ee7db', visualStyle: 'scatter_pellet', fanAnglesRad: [-.48, 0, .48],
+};
+
+interface CreatureStrike {
+  id: string; name: string; subtitle: string; color: string;
+  wind: number; active: number; recover: number; height: number; travel: number;
+  geometry: KinematicMoveSpec['hitWindows'][number]['geometry'];
+  impulse: number; penetration: number;
+}
+function strike(profile: CreatureProfile, spec: CreatureStrike): KinematicMoveSpec {
+  const { wind, active, recover, geometry } = spec;
+  const end = wind + active;
+  return {
+    id: spec.id, name: spec.name, subtitle: spec.subtitle, weaponKey: profile.id,
+    dur: end + recover, echoAt: wind + active / 2, echoColorHex: spec.color,
+    segments: [{ key: 'wind', len: wind }, { key: 'slash', len: active }, { key: 'rec', len: recover }],
+    slashWindows: [],
+    hitWindows: [{
+      id: spec.id, tStart: wind, tEnd: end, geometry,
+      sweetSpot: { idealMin: geometry.minReach, idealMax: geometry.maxReach, sweetBonus: 1, innerEfficiency: 1 },
+      math: { domainLayer: 'momentum', dynamics: { impulse: spec.impulse, penetration: spec.penetration,
+        initiative: .15, guardBreakBias: 0 }, shaping: { balanceDelta: 0, forceRetreat: 0, pushAngleRad: 0 }, sensitivity },
+    }],
+    evalFrame(t) {
+      const u = Math.max(0, Math.min(1, (t - wind) / active));
+      return bodyPose(spec.travel * u, spec.height, spec.name, t < wind ? 'wind' : t <= end ? 'slash' : 'rec');
+    },
+  };
+}
+const charge = strike(ram, {
+  id: 'copper_charge', name: '撞钟', subtitle: '双角压低，沿直线冲过', color: '#ffad63',
+  wind: .84, active: .38, recover: .95, height: .52, travel: 3.1, impulse: .38, penetration: .12,
+  geometry: { shape: 'capsule_sweep', frame: 'actor_facing', minReach: 0, maxReach: .95, width: .46,
+    verticalPlane: 'mid', checkWallClank: false },
+});
+const peal = strike(cup, {
+  id: 'echo_peal', name: '空心钟鸣', subtitle: '盏沿张开，震响周身一圈', color: '#e5a3ff',
+  wind: 1, active: .18, recover: .76, height: .65, travel: 0, impulse: .24, penetration: .09,
+  geometry: { shape: 'annular_sector', frame: 'actor_facing', minReach: 1.65, maxReach: cup.attackRange,
+    arcStartRad: -Math.PI, arcEndRad: Math.PI, verticalPlane: 'all', checkWallClank: false },
+});
+const volley = strike(newt, {
+  id: 'prism_volley', name: '开屏晶雨', subtitle: '尾扇竖起，三刺齐发', color: crystalFan.colorHex!,
+  wind: .78, active: .15, recover: .75, height: crystalFan.spawnHeight!, travel: 0, impulse: .12, penetration: .06,
+  geometry: { shape: 'projectile', frame: 'actor_facing', minReach: 0, maxReach: crystalFan.maxRange,
+    radius: crystalFan.radius, verticalPlane: 'mid', checkWallClank: false },
+});
+
 function makeKit(profile: CreatureProfile, motion: KinematicMoveSpec, damage: number, projectile?: ProjectileSpawnSpec): WeaponCombatKit {
   const attack = buildPackMoveDef(motion, {
     slot: 'light', damage, guardDamage: damage, poiseDamage: damage * 0.5, staminaCost: 0,
     cooldown: 0, hitstop: 0.035, knockback: 0.55, comboCancelAt: motion.dur, evadeCancelAt: motion.dur,
-    lungeEndAt: projectile ? 0 : 0.68, lungeScale: 1,
+    lungeEndAt: projectile ? 0 : motion.hitWindows[0]!.tEnd, lungeScale: 1,
     delivery: projectile ? 'projectile' : 'melee', projectile, rangedShieldPenetration: 0,
   });
   return {
@@ -104,6 +163,9 @@ function makeKit(profile: CreatureProfile, motion: KinematicMoveSpec, damage: nu
 const kits = new Map<string, WeaponCombatKit>([
   [crawler.id, makeKit(crawler, pounce, 9)],
   [moth.id, makeKit(moth, spit, 6, pollen)],
+  [ram.id, makeKit(ram, charge, 13)],
+  [cup.id, makeKit(cup, peal, 10)],
+  [newt.id, makeKit(newt, volley, 6, crystalFan)],
 ]);
 
 export function getCreatureKit(id: string): WeaponCombatKit | undefined {

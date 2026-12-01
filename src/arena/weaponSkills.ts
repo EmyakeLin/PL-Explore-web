@@ -16,6 +16,7 @@ const BASIC_DEFENSE: WeaponDefense = {
 };
 
 const defenses: Record<string, WeaponDefense> = {
+  vector_duals: { label: '侧喷矢量闪避', kind: 'evade', durationSec: 1.18, recoveryPerSecond: 12.5 },
   ejector_katana: { label: '截锋返斩', kind: 'counter', durationSec: 0.76, recoveryPerSecond: 12.5 },
   greatsword: { label: '重刃壁垒', kind: 'guard', durationSec: 1.05, recoveryPerSecond: 10 },
   rapier: {

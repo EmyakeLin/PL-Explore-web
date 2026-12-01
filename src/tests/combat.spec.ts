@@ -280,7 +280,7 @@ describe('光点计划：八角笼 — 通用战斗演绎纯逻辑核心验证',
     // 护盾未过载：吸收了大部分杀伤，血肉掉血极少且不挂重伤
     expect(worldA.events.some((e) => e.kind === 'shield_absorbed')).toBe(true);
     expect(defA.state.vitality.shield.current).toBeLessThan(120);
-    expect(defA.state.vitality.hp).toBeGreaterThan(105);
+    expect(defA.state.vitality).toMatchObject({ maxHp: 100, hp: 100, scars: 1 });
     expect(defA.state.vitality.woundLevel).toBe('unscathed');
 
     // ===== 组 B：双手巨剑超高力量「力大砖飞」强行凿穿未过载护盾！ =====

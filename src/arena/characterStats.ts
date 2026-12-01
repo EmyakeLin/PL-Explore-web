@@ -6,7 +6,7 @@
  * - 玩家等级上限：1 ~ 25 级；玩家常规属性上限：20（生物理论上限 30）
  * - 建卡（Lv.1）：7 项初始 6，总购点 25，单属性购点上限 13，出身加成 +2 / +1
  * - 升级购点（Lv.2~25）：常规 +1，Lv.5/10/15/20 给 +5，Lv.25 给 +10（满级累计 74 点）
- * - 生命值 HP：初始 100，每升 1 级 + 2×体质（即时追溯）
+ * - 生命值 HP：恒为 100
  * - 平衡值 BP：初始 100，每升 1 级 + 2×感知 + 2×形态韧性（即时追溯，统一承接引擎 poise）
  * - 偏转护盾 & 物理护甲：严格归属「制式装备范畴」，与形态韧性完全解耦
  */
@@ -72,7 +72,7 @@ export const ATTRIBUTE_META: Record<AttributeKey, AttributeMeta> = {
     label: '体质',
     shortLabel: '体',
     accentHex: '#38d9a9',
-    summary: '升级 +2×体质生命 · 体力上限与恢复 · 抗硬直',
+    summary: '每点体质 +2% 减伤比例 · 体力上限与恢复 · 抗硬直',
   },
   intelligence: {
     key: 'intelligence',
@@ -104,7 +104,7 @@ export const ATTRIBUTE_META: Record<AttributeKey, AttributeMeta> = {
     label: '形态韧性',
     shortLabel: '韧',
     accentHex: '#63e6be',
-    summary: '升级 +2×韧性平衡 · 稳态恢复与抗控 · 形态缓冲',
+    summary: '升级 +2×韧性平衡 · 稳态恢复与抗控 · 免伤阈值',
   },
 };
 
@@ -472,7 +472,7 @@ export const CHARACTER_ARCHETYPES: readonly CharacterArchetypeDef[] = [
     name: '定域行者',
     shortTag: '韧感',
     accentHex: '#63e6be',
-    description: '主韧副感，极厚平衡值上限、极速稳态回复、强控抗性与形态群缓冲',
+    description: '主韧副感，极厚平衡值上限、极速稳态回复、强控抗性与轻伤免伤阈值',
     originMajor: 'lightcoreResilience',
     originMinor: 'perception',
     priorityOrder: [

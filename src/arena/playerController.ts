@@ -208,6 +208,8 @@ export class PlayerController implements FighterController {
     }
 
     const input: FighterInput = {
+      groundAim: self.bulletTimeActive && this.pointer.hasPointer
+        ? { x: this.pointer.groundX, z: this.pointer.groundZ } : undefined,
       moveX,
       moveZ,
       aimYaw,

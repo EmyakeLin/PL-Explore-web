@@ -1,3 +1,5 @@
+import type { CreatureId } from '../arena/creatureKits.js';
+
 /** Square navigation cells; dimensions below are cells, not metre-sized rooms. */
 export const CELL = 3;
 export const PORT = 3;
@@ -102,6 +104,13 @@ export type Marker = Point & { kind: 'event' | 'exit' | 'return' };
 export type ExplorationEffect = 'none' | 'heal' | 'descend' | 'complete' | 'warp';
 export const metres = (p: Point): Point => ({ x: p.x * CELL, z: p.z * CELL });
 const humanoidWeapons = ['one_handed_sword', 'scythe', 'ejector_katana', 'gunblade'];
+// Equal-weight slots share the room's existing encounter roll. Terrain favours different silhouettes.
+const wildlife: Record<Template['shape'], readonly CreatureId[]> = {
+  long: ['shale_crawler', 'copper_ram', 'copper_ram', 'lantern_moth', 'prism_newt'],
+  court: ['echo_cup', 'echo_cup', 'shale_crawler', 'prism_newt', 'lantern_moth'],
+  bank: ['prism_newt', 'prism_newt', 'lantern_moth', 'echo_cup', 'copper_ram'],
+  gallery: ['shale_crawler', 'echo_cup', 'lantern_moth', 'copper_ram', 'prism_newt'],
+};
 
 export class ExplorationFloor {
   readonly pieces: TerrainPiece[] = [];
@@ -321,7 +330,7 @@ export class ExplorationFloor {
         ...metres(p),
         id: 'f' + this.floor + '-p' + piece.order + '-' + this.residents.length,
         weapon: humanoid ? humanoidWeapons[Math.floor((champion ? draw : draw / humanChance) * humanoidWeapons.length)]!
-          : speciesRoll < 0.70 ? 'shale_crawler' : 'lantern_moth',
+          : wildlife[t.shape][Math.floor(speciesRoll * wildlife[t.shape].length)]!,
         champion, humanoid,
       });
     };

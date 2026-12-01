@@ -30,6 +30,7 @@ export interface WeaponPhysicsSpec {
 }
 
 export interface WeaponLocomotionParams {
+  weaponDefense?: boolean;
   state: Exclude<FighterStateKind, 'attack'>;
   weaponState: Readonly<WeaponBlackboard>;
   time: number;

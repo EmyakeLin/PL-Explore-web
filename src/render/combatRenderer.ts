@@ -351,7 +351,7 @@ export class CombatRenderer {
     // 头部独立追踪前方目标（眼睛锁定对手，跟随躯干挤压颈顶！）
     const neckTop = new THREE.Vector3(0, 1.04, 0).applyMatrix4(bodyRenderM);
     const headPos = new THREE.Vector3(neckTop.x, neckTop.y + 0.28, neckTop.z);
-    const headYaw = frame.bodyYaw * 0.36;
+    const headYaw = frame.headYaw ?? frame.bodyYaw * 0.36;
     const headPitch = frame.bodyPitch * 0.42 + (frame.slashActive ? 0.04 : 0);
     const headRoll = frame.bodyRoll * 0.50;
     const headM = new THREE.Matrix4()

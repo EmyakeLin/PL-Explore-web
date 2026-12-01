@@ -1,3 +1,4 @@
+import { resolveBodyDamage } from '../damageRules.js';
 import type { HitWindowSpec } from '../render/actionTypes.js';
 import { clamp01 } from '../render/swingRig.js';
 import type {
@@ -145,6 +146,7 @@ export interface FourLayerDefenseOutcome {
   armorDamage: number;
   armorShatteredNow: boolean;
   fleshDamage: number;
+  injury: 'none' | 'scar' | 'tear';
   newWoundLevel: WoundLevel;
   outcomeTag:
     | 'shield_deflect'
@@ -388,8 +390,10 @@ export function resolveFourLayerDefense(params: {
   armorWearMult?: number;
   /** 感知衍生：甜点区命中额外增幅 */
   sweetSpotBonusAdd?: number;
-  /** 形态韧性衍生：破盾后血肉直伤的光点形态群缓冲（与偏转护盾完全无关） */
-  fleshMorphicBuffer?: number;
+  /** 作用于血肉的减伤比例，在护盾结算后与护甲比例相加。 */
+  damageReduction?: number;
+  scarThreshold?: number;
+  scars?: number;
 }): FourLayerDefenseOutcome {
   const {
     rawPower,
@@ -410,7 +414,9 @@ export function resolveFourLayerDefense(params: {
     bruteBypassBonus = 0,
     armorWearMult = 1.0,
     sweetSpotBonusAdd = 0,
-    fleshMorphicBuffer = 0,
+    damageReduction = 0,
+    scarThreshold = 4,
+    scars = 0,
   } = params;
 
   const sweetMult = isSweetSpot ? Math.max(1.05, 1.15 + sweetSpotBonusAdd) : 1.0;
@@ -425,7 +431,7 @@ export function resolveFourLayerDefense(params: {
         bruteBypassed: false,
         armorDamage: 0,
         armorShatteredNow: false,
-        fleshDamage: 0,
+        fleshDamage: 0, injury: 'none',
         newWoundLevel: computeWoundLevel(targetHp, targetMaxHp),
         outcomeTag: 'shield_overload',
       };
@@ -436,7 +442,7 @@ export function resolveFourLayerDefense(params: {
       bruteBypassed: false,
       armorDamage: 0,
       armorShatteredNow: false,
-      fleshDamage: 0,
+      fleshDamage: 0, injury: 'none',
       newWoundLevel: computeWoundLevel(targetHp, targetMaxHp),
       outcomeTag: shieldActive ? 'shield_deflect' : 'flesh_wound',
     };
@@ -447,7 +453,8 @@ export function resolveFourLayerDefense(params: {
   let bruteBypassed = false;
   let armorDamage = 0;
   let armorShatteredNow = false;
-  let fleshDamage = 0;
+  let fleshPower = 0;
+  let armorReduction = 0;
   let outcomeTag: FourLayerDefenseOutcome['outcomeTag'] = 'flesh_wound';
 
   if (shieldActive && nullifiesShield) {
@@ -459,8 +466,8 @@ export function resolveFourLayerDefense(params: {
     const effectiveMitigation = clamp01((armorRatio * 0.48) / Math.max(0.65, penetration));
     armorDamage = Math.min(targetArmor, Math.round(effPower * (0.56 + (1 - effectiveMitigation) * 0.24)));
     if (targetArmor > 0 && targetArmor - armorDamage <= 0) armorShatteredNow = true;
-    const fleshRatio = clamp01(1 - (armorRatio * 0.40) / Math.max(0.7, penetration));
-    fleshDamage = Math.max(8, Math.round(effPower * 1.15 * (0.62 + 0.38 * fleshRatio)));
+    armorReduction = armorRatio * 0.40 * 0.38 / Math.max(0.7, penetration);
+    fleshPower = effPower * 1.15;
   } else if (shieldActive && ignoreShield) {
     // 无视偏转护盾直炸（如体内爆散弹）：不吃护盾偏转零伤判定，同步轻震护盾并将爆伤全额倾泻于护甲与血肉
     shieldDamage = Math.min(targetShield, Math.round(effPower * 0.35));
@@ -470,8 +477,8 @@ export function resolveFourLayerDefense(params: {
     const effectiveMitigation = clamp01((armorRatio * 0.42) / Math.max(0.75, penetration));
     armorDamage = Math.min(targetArmor, Math.round(effPower * (0.62 + (1 - effectiveMitigation) * 0.28)));
     if (targetArmor > 0 && targetArmor - armorDamage <= 0) armorShatteredNow = true;
-    const fleshRatio = clamp01(1 - (armorRatio * 0.35) / Math.max(0.8, penetration));
-    fleshDamage = Math.max(12, Math.round(effPower * 1.32 * (0.68 + 0.32 * fleshRatio)));
+    armorReduction = armorRatio * 0.35 * 0.32 / Math.max(0.8, penetration);
+    fleshPower = effPower * 1.32;
   } else if (shieldActive) {
     // 护盾承受压载
     shieldDamage = Math.round(effPower * shieldOverloadMult * 1.08);
@@ -491,14 +498,15 @@ export function resolveFourLayerDefense(params: {
       const armorMit = targetArmor > 0 ? clamp01((targetArmor / Math.max(1, targetMaxArmor)) * 0.45) : 0;
       armorDamage = Math.min(targetArmor, Math.round(overflow * 0.55));
       if (targetArmor > 0 && targetArmor - armorDamage <= 0) armorShatteredNow = true;
-      fleshDamage = Math.max(6, Math.round(overflow * (1 - armorMit) * 0.85));
+      armorReduction = armorMit;
+      fleshPower = overflow * 0.85;
     } else if (bruteBypassed) {
       outcomeTag = 'brute_bypass';
       // 力大砖飞：强穿护盾，45% 穿盾直击护甲与血肉！
       const bleed = effPower * 0.52;
       armorDamage = Math.min(targetArmor, Math.round(bleed * 0.55));
       if (targetArmor > 0 && targetArmor - armorDamage <= 0) armorShatteredNow = true;
-      fleshDamage = Math.max(10, Math.round(bleed * (0.72 + penetration * 0.18)));
+      fleshPower = bleed * (0.72 + penetration * 0.18);
     } else if (rangedShieldPenetration > 0) {
       // 远程护盾穿透：保留部分穿透威能，穿透偏转力场削砍护甲与血肉
       const penRate = clamp01(rangedShieldPenetration);
@@ -507,11 +515,12 @@ export function resolveFourLayerDefense(params: {
       armorDamage = Math.min(targetArmor, Math.round(pierceEnergy * 0.48));
       if (targetArmor > 0 && targetArmor - armorDamage <= 0) armorShatteredNow = true;
       const armorMit = targetArmor > 0 ? clamp01(((targetArmor - armorDamage) / Math.max(1, targetMaxArmor)) * 0.35) : 0;
-      fleshDamage = Math.max(4, Math.round(pierceEnergy * (1 - armorMit) * (0.78 + penetration * 0.14)));
+      armorReduction = armorMit;
+      fleshPower = pierceEnergy * (0.78 + penetration * 0.14);
     } else {
       // 常规命中健在偏转护盾：完全偏转常规杀伤，血肉零刮痧（只削护盾与架势！）
       outcomeTag = 'shield_deflect';
-      fleshDamage = 0;
+      fleshPower = 0;
     }
   } else {
     // 护盾已过载宕机：真正砍入护甲与血肉，高额致命！
@@ -525,15 +534,12 @@ export function resolveFourLayerDefense(params: {
 
     // 破盾进肉：真正砍入血肉非死即残（1.38× 真实致伤系数，谷底收束更是致命一击！）
     const lethalityMult = 1.36;
-    fleshDamage = Math.max(12, Math.round(effPower * (1 - effectiveMitigation) * lethalityMult));
+    armorReduction = effectiveMitigation;
+    fleshPower = effPower * lethalityMult;
     outcomeTag = armorRatio > 0.25 ? 'armor_cut' : 'flesh_wound';
   }
 
-  // 形态韧性带来的光点形态群血肉缓冲（仅作用于已穿透至血肉的伤害，不影响制式偏转护盾与护甲）
-  if (fleshDamage > 0 && fleshMorphicBuffer !== 0) {
-    const morphicScale = Math.max(0.85, Math.min(1.08, 1 - fleshMorphicBuffer));
-    fleshDamage = Math.max(1, Math.round(fleshDamage * morphicScale));
-  }
+  const { damage: fleshDamage, injury } = resolveBodyDamage(fleshPower, damageReduction + armorReduction, scarThreshold, scars);
 
   const nextHp = Math.max(0, targetHp - fleshDamage);
   const newWoundLevel = computeWoundLevel(nextHp, targetMaxHp);
@@ -544,7 +550,7 @@ export function resolveFourLayerDefense(params: {
     bruteBypassed,
     armorDamage,
     armorShatteredNow,
-    fleshDamage,
+    fleshDamage, injury,
     newWoundLevel,
     outcomeTag,
   };

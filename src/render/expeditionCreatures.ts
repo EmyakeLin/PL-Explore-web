@@ -95,6 +95,44 @@ const mothBody = combine(
 const lantern = combine(box(0, 0, -.23, .22, .18, .27, amber),
   box(0, .095, -.24, .15, .035, .19, lamp), box(0, 0, -.36, .12, .11, .11, lamp));
 
+function frustum(top: number, bottom: number, height: number, y: number, color: string, sides = 8) {
+  const g = new THREE.CylinderGeometry(top, bottom, height, sides).toNonIndexed();
+  return tint(g.translate(0, y, 0), color);
+}
+const copper = '#cd8049', ivory = '#ffdc91', plum = '#784885', lilac = '#ebb5f6', jade = '#43877e';
+const ramBody = combine(
+  box(0, .48, -.10, .58, .42, .92, '#694641'), box(0, .68, .09, .68, .27, .60, copper),
+  box(0, .71, .49, .40, .34, .33, '#854c3e'), box(0, .57, .65, .30, .17, .27, '#51373b'),
+  ...[-1, 1].flatMap(s => [
+    box(s * .30, .76, .45, .19, .27, .34, copper, -s * .19),
+    box(s * .34, .71, .69, .14, .16, .45, ivory, 0, -s * .20),
+    box(s * .20, .76, .62, .06, .075, .075, lamp),
+  ]),
+);
+const hoof = combine(box(0, -.10, 0, .16, .26, .18, copper),
+  box(0, -.25, .025, .14, .12, .18, '#463c48'));
+const cupStem = combine(frustum(.18, .31, .34, .18, '#487564'), frustum(.16, .11, .34, .48, '#91b598'),
+  frustum(.34, .19, .18, .70, plum), box(0, .55, .15, .17, .055, .04, lilac));
+const petal = combine(box(0, .04, .19, .23, .11, .43, plum), box(0, .14, .36, .24, .20, .13, '#b379bd'),
+  box(0, .25, .36, .21, .035, .11, lilac));
+const newtBody = combine(box(0, .27, .02, .42, .23, .72, jade), box(0, .31, .42, .47, .19, .31, '#68ad98'),
+  box(0, .30, -.48, .21, .20, .39, jade),
+  ...[-1, 1].flatMap(s => [
+    box(s * .20, .41, .47, .08, .07, .09, ivory),
+    ...[-.21, .18].map(z => box(s * .29, .14, z, .31, .09, .14, jade, s * .27, s * .43)),
+  ]),
+);
+const spine = combine(frustum(.075, .105, .52, .26, '#41acaa', 4),
+  frustum(0, .12, .25, .64, '#b9ffed', 4));
+const ringMaterial = new THREE.MeshBasicMaterial({ color: lilac, transparent: true, opacity: .26,
+  side: THREE.DoubleSide, depthWrite: false });
+const ringingMaterial = new THREE.MeshBasicMaterial({ color: lilac, transparent: true, opacity: .74,
+  side: THREE.DoubleSide, depthWrite: false });
+const cupZone = getCreatureKit('echo_cup')!.lightCombo[0]!.kinematic.hitWindows[0]!.geometry;
+const ring = new THREE.RingGeometry(cupZone.minReach, cupZone.maxReach, 48).rotateX(-Math.PI / 2);
+const radialPetals = 8;
+const fanRays = [-2, -1, 0, 1, 2];
+
 type Pose = Pick<FighterSnapshot, 'state' | 'stateTime' | 'moveTime' | 'activeMove' | 'hitFlashTimer'>;
 const clamp = (v: number) => THREE.MathUtils.clamp(v, 0, 1);
 
@@ -106,16 +144,21 @@ export class CreatureModel {
   private readonly parts: THREE.Mesh[] = [];
   private readonly limbs: THREE.Mesh[] = [];
   private readonly glow?: THREE.Mesh;
+  private readonly zone?: THREE.Mesh;
   private readonly shadow = new THREE.Mesh(disc, shade);
 
   constructor(readonly species: CreatureId) {
     const crawler = species === 'shale_crawler';
-    this.root.name = crawler ? '灰壳爬虫' : '浮灯蛾';
+    this.root.name = getCreatureProfile(species)!.name;
     this.root.add(this.shadow, this.body);
     this.shadow.rotation.x = -Math.PI / 2;
     this.shadow.position.y = .018;
     this.shadow.userData.__isShadow = true;
-    this.eyeLeft = new THREE.Vector3(crawler ? -.12 : -.13, crawler ? .31 : .07, crawler ? .57 : .27);
+    const eyes: Record<CreatureId, [number, number, number]> = {
+      shale_crawler: [-.12, .31, .57], lantern_moth: [-.13, .07, .27], copper_ram: [-.20, .76, .62],
+      echo_cup: [-.06, .55, .17], prism_newt: [-.20, .41, .47],
+    };
+    this.eyeLeft = new THREE.Vector3(...eyes[species]);
     this.eyeRight = this.eyeLeft.clone();
     this.eyeRight.x *= -1;
     const mount = (g: THREE.BufferGeometry) => {
@@ -124,21 +167,49 @@ export class CreatureModel {
       this.parts.push(part);
       return part;
     };
-    mount(crawler ? crawlerBody : mothBody);
-    for (const [i, side] of [-1, 1].entries()) {
-      if (crawler) {
-        for (let j = 0; j < 3; j++) {
-          const leg = mount(legs[i]!);
-          leg.position.set(side * .22, .12, (j - 1) * .29);
-          this.limbs.push(leg);
-        }
-      } else {
-        const wing = mount(wings[i]!);
-        wing.position.set(side * .07, .055, .01);
-        this.limbs.push(wing);
+    if (species === 'copper_ram') {
+      mount(ramBody);
+      for (const side of [-1, 1]) for (const z of [-.34, .25]) {
+        const leg = mount(hoof);
+        leg.position.set(side * .23, .32, z);
+        this.limbs.push(leg);
       }
+    } else if (species === 'echo_cup') {
+      mount(cupStem);
+      for (let i = 0; i < radialPetals; i++) {
+        const leaf = mount(petal);
+        leaf.position.y = .73;
+        leaf.rotation.order = 'YXZ';
+        leaf.rotation.y = i * Math.PI * 2 / radialPetals;
+        this.limbs.push(leaf);
+      }
+      this.zone = new THREE.Mesh(ring, ringMaterial);
+      this.zone.position.y = .036;
+      this.root.add(this.zone);
+    } else if (species === 'prism_newt') {
+      mount(newtBody);
+      for (const ray of fanRays) {
+        const tip = mount(spine);
+        tip.position.set(ray * .048, .31, -.56);
+        this.limbs.push(tip);
+      }
+    } else {
+      mount(crawler ? crawlerBody : mothBody);
+      for (const [i, side] of [-1, 1].entries()) {
+        if (crawler) {
+          for (let j = 0; j < 3; j++) {
+            const leg = mount(legs[i]!);
+            leg.position.set(side * .22, .12, (j - 1) * .29);
+            this.limbs.push(leg);
+          }
+        } else {
+          const wing = mount(wings[i]!);
+          wing.position.set(side * .07, .055, .01);
+          this.limbs.push(wing);
+        }
+      }
+      if (!crawler) this.glow = mount(lantern);
     }
-    if (!crawler) this.glow = mount(lantern);
     this.update({ state: 'idle', stateTime: 0, moveTime: 0, activeMove: null, hitFlashTimer: 0 });
   }
 
@@ -159,7 +230,28 @@ export class CreatureModel {
     const hurt = f.state === 'hitstun' || f.state === 'stagger' ? clamp(1 - t * 3) : 0;
     const moving = f.state === 'move';
 
-    if (crawler) {
+    if (this.species === 'copper_ram') {
+      const stride = moving ? Math.sin(t * 12) : 0;
+      this.body.position.y = .04 * Math.abs(stride) - .10 * wind;
+      this.body.rotation.set(.37 * wind - .19 * impact, 0, .24 * hurt + 1.2 * down);
+      this.limbs.forEach((leg, i) => { leg.rotation.x = (i === 0 || i === 3 ? 1 : -1) * stride * .48 - .32 * impact; });
+      this.shadow.scale.set(.51, .79, 1);
+    } else if (this.species === 'echo_cup') {
+      const sway = Math.sin(t * (moving ? 11 : 3));
+      this.body.rotation.z = sway * (moving ? .14 : .035) + .18 * hurt + 1.22 * down;
+      this.body.scale.set(1 + .12 * wind, 1 - .26 * wind + .22 * impact, 1 + .12 * wind);
+      this.limbs.forEach(leaf => { leaf.rotation.x = -.56 + 1.24 * wind + .87 * impact; });
+      this.shadow.scale.set(.46, .43, 1);
+      this.zone!.visible = attacking && f.moveTime <= f.activeMove!.kinematic.hitWindows[0]!.tEnd;
+      this.zone!.material = f.moveTime >= startup ? ringingMaterial : ringMaterial;
+    } else if (this.species === 'prism_newt') {
+      this.body.rotation.set(-.12 * wind + .19 * impact, moving ? .11 * Math.sin(t * 12) : 0, .20 * hurt + .96 * down);
+      this.body.position.y = moving ? .028 * Math.abs(Math.sin(t * 12)) : 0;
+      this.limbs.forEach((tip, i) => {
+        tip.rotation.set(-.84 + .74 * wind, 0, fanRays[i]! * (.18 + .38 * wind - .10 * impact));
+      });
+      this.shadow.scale.set(.42, .72, 1);
+    } else if (crawler) {
       this.body.position.set(0, .025 + .024 * (moving ? Math.abs(Math.sin(t * 14)) : 0),
         -.10 * wind + .12 * impact);
       this.body.rotation.set(.14 * wind - .16 * impact, 0, .17 * hurt + .75 * down);

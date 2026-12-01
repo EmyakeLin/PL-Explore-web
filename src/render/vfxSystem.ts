@@ -10,6 +10,7 @@
  */
 
 import * as THREE from 'three';
+import { nozzles as VECTOR_NOZZLES } from '../weapons/vector_duals/basicTracks.js';
 
 export interface RedEyeEchoRenderItem {
   id: number;
@@ -165,6 +166,11 @@ export const SLASH_PALETTES = {
     sparkA: new THREE.Color(0.58, 0.90, 1.0),
     sparkB: new THREE.Color(0.22, 0.58, 1.0),
   },
+  vector_jade: {
+    steel: new THREE.Color('#194941'), rim: new THREE.Color('#29C892'),
+    core: new THREE.Color('#70F4BC'), white: new THREE.Color('#E6FFF4'),
+    ink: new THREE.Color('#102E32'), sparkA: new THREE.Color('#B2FFDB'), sparkB: new THREE.Color('#27AF84'),
+  },
 } satisfies Record<string, CelSlashPalette>;
 
 export type SlashPaletteKey = keyof typeof SLASH_PALETTES;
@@ -193,8 +199,9 @@ export interface CelRibbonRenderOptions {
 
 type SrgbRgb = [number, number, number];
 
+const convertedVertexColor = new THREE.Color();
 function pushSrgbVertexColor(out: number[], rgb: SrgbRgb): void {
-  const c = new THREE.Color().setRGB(rgb[0], rgb[1], rgb[2], THREE.SRGBColorSpace);
+  const c = convertedVertexColor.setRGB(rgb[0], rgb[1], rgb[2], THREE.SRGBColorSpace);
   out.push(c.r, c.g, c.b);
 }
 
@@ -234,6 +241,79 @@ class SolidCelTriBatch {
 }
 
 const DEFAULT_CAM_POS = new THREE.Vector3(0, 8, 9);
+
+function drawVectorExhaust(
+  batch: SolidCelTriBatch, blade: THREE.Matrix4, jets: ReadonlyArray<readonly [string, number]>,
+  camera: THREE.Vector3, time: number,
+): void {
+  const layers: Array<readonly [number, number, SrgbRgb]> = [
+    [1, 1, [.06,.42,.33]], [.78,.68,[.15,.86,.58]], [.50,.35,[.83,1,.88]],
+  ];
+  for (const [name, power] of jets) {
+    const nozzle = VECTOR_NOZZLES[name];
+    if (!nozzle || power <= .02) continue;
+    const origin = new THREE.Vector3(...nozzle.pos).applyMatrix4(blade);
+    if (origin.y <= .015) continue;
+    const axis = new THREE.Vector3(...nozzle.dir).transformDirection(blade);
+    const width = .054 * nozzle.scale * Math.min(1.45, power);
+    const flicker = .9 + .14 * Math.sin(time * 64 + name.length * 3.1);
+    const naturalLength = .44 * nozzle.scale * power * flicker;
+    const length = axis.y < -.05 ? Math.min(naturalLength, (origin.y - .015) / -axis.y) : naturalLength;
+    const cameraDir = camera.clone().sub(origin).normalize();
+    const across = new THREE.Vector3().crossVectors(axis, cameraDir);
+    if (across.lengthSq() < .006) across.crossVectors(axis, Math.abs(axis.y) < .8 ? new THREE.Vector3(0,1,0) : new THREE.Vector3(1,0,0));
+    across.normalize();
+    for (const [i, [l, w, color]] of layers.entries()) {
+      const point = (fraction: number, radius: number) => origin.clone().addScaledVector(cameraDir, i * .007)
+        .addScaledVector(axis, fraction * length * l).addScaledVector(across, radius * width * w);
+      batch.quad(point(0,-.55),point(0,.55),point(.16,1.08),point(.16,-1.08),color);
+      batch.quad(point(.16,-1.08),point(.16,1.08),point(.55,.65),point(.55,-.65),color);
+      batch.tri(point(.55,-.65),point(.55,.65),point(1,0),color);
+    }
+    const green: SrgbRgb = [.15,.86,.58], mint: SrgbRgb = [.83,1,.88];
+    const up = new THREE.Vector3().crossVectors(axis, across).normalize();
+    const ringPoint = (along: number, radius: number, angle: number) => {
+      const p = origin.clone().addScaledVector(axis, along)
+        .addScaledVector(across, Math.cos(angle)*radius).addScaledVector(up, Math.sin(angle)*radius);
+      p.y = Math.max(.012, p.y);
+      return p;
+    };
+    const complete = length >= naturalLength;
+    if (complete && length > .22) {
+      const diamond = origin.clone().addScaledVector(axis, .58*length).addScaledVector(cameraDir,.023);
+      batch.quad(diamond.clone().addScaledVector(axis,.12*length), diamond.clone().addScaledVector(across,.28*width),
+        diamond.clone().addScaledVector(axis,-.12*length), diamond.clone().addScaledVector(across,-.28*width), mint);
+    }
+    for (let j=0; j<10; j++) {
+      const a = j*Math.PI/5, b = (j+1)*Math.PI/5;
+      batch.tri(origin.clone().addScaledVector(axis,.006),ringPoint(.006,width*.54,a),ringPoint(.006,width*.54,b),mint);
+      for (const [f, r] of complete && length>.26 ? [[.24,1.22],[.54,.88]] as const : [[.45,1.10]] as const) {
+        batch.quad(ringPoint(length*f,width*r,a),ringPoint(length*f,width*r,b),
+          ringPoint(length*f,width*r*.64,b),ringPoint(length*f,width*r*.64,a), f === .54 ? green : mint);
+      }
+    }
+    if (power > .75) {
+      for (let j=0; j<6; j++) {
+        const p = (time*6.5 + j*.17 + name.length*.3)%1;
+        const center = ringPoint(length*(.22+p*.78),width*(.6+p*1.3),j*1.047+name.length);
+        const l = .075*(1-p)*Math.min(1.6,power), w = .011*(1-p);
+        batch.quad(center.clone().addScaledVector(axis,l), center.clone().addScaledVector(across,w),
+          center.clone().addScaledVector(axis,-l), center.clone().addScaledVector(across,-w), j%2 ? green : mint);
+      }
+    }
+    // At grazing incidence the plume terminates in a flat, outward splash.
+    if (length < naturalLength) {
+      const hit = origin.clone().addScaledVector(axis, length);
+      for (let i=0; i<6; i++) {
+        const theta = i * Math.PI/3 + time;
+        const d = new THREE.Vector3(Math.cos(theta),0,Math.sin(theta));
+        const p = new THREE.Vector3(-d.z,0,d.x);
+        batch.tri(hit.clone().addScaledVector(p,width*.28),hit.clone().addScaledVector(p,-width*.28),
+          hit.clone().addScaledVector(d,width*(2.5+i%2)),[.36,.91,.66]);
+      }
+    }
+  }
+}
 const hash1 = (n: number): number => {
   const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
   return x - Math.floor(x);
@@ -1278,8 +1358,8 @@ export class VfxSystem {
       );
     }
 
-    // Tangential razor diamond sparks
-    if (decay < 0.82) {
+    // The vector blades have nozzle exhaust on a swing. Their sparks come from contact.
+    if (decay < 0.82 && paletteOrKey !== 'vector_jade') {
       const sideN = new THREE.Vector3();
       const dir = new THREE.Vector3();
       const center = new THREE.Vector3();
@@ -1637,6 +1717,43 @@ export class VfxSystem {
   /**
    * 大招「出鞘闪」：垂直横向直线空间斩裂痕（预告细线 + 电青→紫→绯红极锐直痕爆裂 + 切线余烬针芒）
    */
+  addVectorCleave(center: THREE.Vector3, yaw: number, progress: number, camera: THREE.Vector3): void {
+    const batch = new SolidCelTriBatch();
+    const tangent = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+    const side = new THREE.Vector3(tangent.z, 0, -tangent.x);
+    const toCamera = camera.clone().sub(center).normalize();
+    const normal = new THREE.Vector3().crossVectors(tangent, toCamera);
+    if (normal.lengthSq() < .001) normal.set(0,1,0);
+    normal.normalize();
+    const life = 1 - progress;
+    const length = (1.2 + 1.4 * Math.min(1, 6 * progress)) * Math.min(1, life * 2);
+    const point = (along: number, across: number, depth: number) =>
+      center.clone().addScaledVector(tangent, along).addScaledVector(normal, across).addScaledVector(toCamera, depth);
+    const layers: Array<readonly [number, number, SrgbRgb]> = [
+      [.095,0,[.03,.12,.13]], [.060,.008,[.13,.86,.59]], [.018,.016,[.89,1,.94]],
+    ];
+    for (const [width, depth, color] of layers) {
+      batch.quad(point(-length,0,depth),point(-.14,width*life,depth),
+        point(length,0,depth),point(.12,-width*life,depth),color);
+    }
+    for (let i=0; i<76; i++) {
+      const long = i < 36;
+      const h = hash1(i*3.71+1), v = hash1(i*7.23+5);
+      const dir = tangent.clone().multiplyScalar((h>.5?1:-1)*(long ? 1 : .5))
+        .addScaledVector(side,(v-.5)*(long ? .6 : 1.6));
+      dir.y = hash1(i*13.1+8)*(long ? .55 : 1.15);
+      dir.normalize();
+      const p = center.clone().addScaledVector(tangent, (hash1(i+18)-.5)*1.35)
+        .addScaledVector(dir,(.18+v*1.3)*(1-(1-progress)**2));
+      p.y = Math.max(.025, p.y - .6 * progress * progress);
+      const width = (.008+.020*v)*life;
+      const tip = dir.clone().multiplyScalar((long ? .20+.22*h : .04+.1*h)*life);
+      batch.quad(p.clone().sub(tip),p.clone().addScaledVector(normal,width),p.clone().add(tip),
+        p.clone().addScaledVector(normal,-width), i%3===0 ? [.84,1,.94] : [.16,.72+.20*h,.54]);
+    }
+    batch.flushToGroup(this.group, 14);
+  }
+
   addStraightSpatialBladeScar(
     centerWorld: THREE.Vector3,
     dirWorld: THREE.Vector3,
@@ -1785,7 +1902,12 @@ export class VfxSystem {
     const worldSheathM = ctx.actorWorldM.clone().multiply(kf.sheathMatrix);
     const worldBladeM = ctx.actorWorldM.clone().multiply(kf.bladeMatrix);
 
-    if ((kf.sheathEnergy ?? 0) > 0.04) {
+    if (kf.vectorJets) {
+      const exhaust = new SolidCelTriBatch();
+      drawVectorExhaust(exhaust, worldBladeM, kf.vectorJets.right, ctx.camPos, ctx.time);
+      drawVectorExhaust(exhaust, worldSheathM, kf.vectorJets.left, ctx.camPos, ctx.time);
+      exhaust.flushToGroup(this.group, 12);
+    } else if ((kf.sheathEnergy ?? 0) > 0.04) {
       this.addSheathEnergyStreaks(worldSheathM, kf.sheathEnergy!, ctx.time);
     }
     if (kf.gripFlash && kf.gripFlash.intensity > 0.03) {

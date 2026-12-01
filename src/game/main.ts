@@ -7,6 +7,7 @@
 
 import {
   ArenaWorld,
+  CHARACTER_ARCHETYPES,
   PlayerController,
   TacticalAIController,
   buildArchetypeForLevel,
@@ -25,7 +26,11 @@ import {
   type FighterController,
 } from '../arena/index.js';
 import { ExpeditionRun } from './expeditionRun.js';
+import { creatureController } from './creatureController.js';
+import { getCreatureProfile } from '../arena/creatureKits.js';
+import { createVectorBladeAudio } from './vectorBladeAudio.js';
 import { EquipmentHud } from './equipmentHud.js';
+import { listWeaponKits } from '../arena/weaponRegistry.js';
 import { ExpeditionHud } from './expeditionHud.js';
 import type { ExplorationMode } from './exploration.js';
 import { ArenaRenderer } from '../render/arenaRenderer.js';
@@ -50,6 +55,7 @@ if (!glCanvas || !hudCanvas) {
 }
 
 const renderer = new ArenaRenderer(glCanvas);
+const playBladeSounds = createVectorBladeAudio();
 const hud = new GameHudCanvas(hudCanvas);
 const expeditionHud = new ExpeditionHud(hudCanvas);
 const equipmentHud = new EquipmentHud(hudCanvas);
@@ -70,6 +76,7 @@ let activePlayerController: PlayerController | null = null;
 let hpLocked = false;
 let stageSelectOpen = false;
 let charSheetOpen = false;
+let sheetWeaponId = '';
 let currentStagePreset: MatchPreset = DEBUG_STAGE_PRESETS[0]!;
 let playerWeaponOverride: string | undefined;
 let playerWeaponOrder: string[] | undefined;
@@ -118,10 +125,25 @@ function getCharacterSheetHudState(): CharacterSheetHudState {
   return {
     open: charSheetOpen,
     build: playerBuild,
-    weaponId: getEffectivePlayerWeaponId(),
+    weaponId: sheetWeaponId || getEffectivePlayerWeaponId(),
     opponentLevel: opponentLevelOverride,
     syncOpponentLevel,
   };
+}
+
+function cycleSheetWeapon(step: number): void {
+  const kits = listWeaponKits();
+  const index = kits.findIndex(kit => kit.weaponId === sheetWeaponId);
+  sheetWeaponId = kits[(index + step + kits.length) % kits.length]!.weaponId;
+}
+
+function applyCharacterSheet(): void {
+  charSheetOpen = false;
+  if (sheetWeaponId !== getEffectivePlayerWeaponId()) {
+    playerWeaponOverride = sheetWeaponId;
+    playerWeaponOrder = [sheetWeaponId, ...(playerWeaponOrder ?? []).filter(id => id !== sheetWeaponId)];
+  }
+  startMatch(currentStagePreset, playerWeaponOverride);
 }
 
 function setPlayerLevel(nextLevel: number): void {
@@ -229,6 +251,7 @@ function toggleCharacterSheet(): void {
   }
   stageSelectOpen = false;
   charSheetOpen = !charSheetOpen;
+  if (charSheetOpen) sheetWeaponId = getEffectivePlayerWeaponId();
 }
 
 function createDummyStandController(): FighterController {
@@ -253,20 +276,23 @@ function createDummyStandController(): FighterController {
   };
 }
 
-function createControllerForFighter(cfg: FighterConfig, preset: MatchPreset): FighterController {
-  if (cfg.controllerKind === 'player') {
-    const ctrl = new PlayerController({
-      targetEl: glCanvas!,
-      screenToGround: (cx, cy) => renderer.screenToGround(cx, cy),
-      getCameraBasisXZ: () => renderer.getCameraBasisXZ(),
-    });
-    activePlayerController = ctrl;
-    return ctrl;
-  }
+function createPlayerController(): PlayerController {
+  const ctrl = new PlayerController({
+    targetEl: glCanvas!,
+    screenToGround: (cx, cy) => renderer.screenToGround(cx, cy),
+    getCameraBasisXZ: () => renderer.getCameraBasisXZ(),
+  });
+  activePlayerController = ctrl;
+  return ctrl;
+}
+
+function createControllerForFighter(cfg: FighterConfig, preset: MatchPreset, match: ArenaWorld): FighterController {
+  if (cfg.controllerKind === 'player') return createPlayerController();
   if (preset.aiModes?.[cfg.id] === 'dummy_stand') {
     return createDummyStandController();
   }
-  return new TacticalAIController();
+  const creature = getCreatureProfile(cfg.weaponId);
+  return creature ? creatureController(creature, match) : new TacticalAIController();
 }
 
 function startMatch(preset: MatchPreset, overrideWeapon?: string): void {
@@ -293,7 +319,7 @@ function startMatch(preset: MatchPreset, overrideWeapon?: string): void {
   nextWorld.setHpLocked(hpLocked);
   for (const fighterCfg of effectivePreset.fighters) {
     if (fighterCfg.controllerKind === 'player' && playerWeaponOrder) fighterCfg.weaponOrder = playerWeaponOrder.slice();
-    const controller = createControllerForFighter(fighterCfg, effectivePreset);
+    const controller = createControllerForFighter(fighterCfg, effectivePreset, nextWorld);
     nextWorld.spawnFighter(fighterCfg, controller);
   }
   world = nextWorld;
@@ -323,7 +349,7 @@ function expeditionAction(action: string) {
   const hero = preset.fighters.find(f=>f.controllerKind==='player')!;
   if (playerWeaponOrder) hero.weaponOrder = playerWeaponOrder.slice();
   const seed = crypto.getRandomValues(new Uint32Array(1))[0]!;
-  expedition = new ExpeditionRun(action as ExplorationMode, seed, hero, ()=>createControllerForFighter(hero,preset));
+  expedition = new ExpeditionRun(action as ExplorationMode, seed, hero, createPlayerController);
   world = expedition.world;
   lastLiveFrame = null;
   renderer.setExpedition(expedition.floor);
@@ -402,8 +428,11 @@ glCanvas.addEventListener(
         return;
       }
       if (isPointInRect(x, y, targets.applyRect)) {
-        charSheetOpen = false;
-        startMatch(currentStagePreset, playerWeaponOverride);
+        applyCharacterSheet();
+        return;
+      }
+      if (isPointInRect(x, y, targets.previousWeapon) || isPointInRect(x, y, targets.nextWeapon)) {
+        cycleSheetWeapon(isPointInRect(x, y, targets.nextWeapon) ? 1 : -1);
         return;
       }
       if (isPointInRect(x, y, targets.resetRect)) {
@@ -639,8 +668,15 @@ window.addEventListener(
         charSheetOpen = false;
       } else if (e.code === 'Enter') {
         e.preventDefault();
-        charSheetOpen = false;
-        startMatch(currentStagePreset, playerWeaponOverride);
+        applyCharacterSheet();
+      } else if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
+        e.preventDefault();
+        cycleSheetWeapon(e.code === 'ArrowRight' ? 1 : -1);
+      } else if (e.code === 'ArrowUp' || e.code === 'ArrowDown') {
+        e.preventDefault();
+        const i = CHARACTER_ARCHETYPES.findIndex(a => a.id === playerBuild.archetypeId);
+        const next = (i + (e.code === 'ArrowDown' ? 1 : -1) + CHARACTER_ARCHETYPES.length) % CHARACTER_ARCHETYPES.length;
+        playerBuild = buildArchetypeForLevel(CHARACTER_ARCHETYPES[next]!.id, playerBuild.level);
       }
       return;
     }
@@ -656,7 +692,8 @@ window.addEventListener(
         stageSelectOpen = false;
         startMatch(currentStagePreset, playerWeaponOverride);
       } else if (e.code.startsWith('Digit')) {
-        const idx = Number(e.code.slice(5)) - 1;
+        const digit = Number(e.code.slice(5));
+        const idx = (digit === 0 ? 10 : digit) - 1;
         if (idx >= 0 && idx < DEBUG_STAGE_PRESETS.length) {
           e.preventDefault();
           selectStageByIndex(idx);
@@ -766,6 +803,7 @@ function loop(now: number): void {
       renderer.setExpedition(expedition?.floor);
       const fxDt = paused ? 0 : rawDt * frame.timeScale;
       renderer.render(frame, rawDt, fxDt);
+      if (!paused) playBladeSounds(frame.pulses);
       hud.render(frame,ptr,(x,y,z)=>renderer.worldToScreen(x,y,z),rawDt,undefined,0,fxDt,undefined,{exportCleanHud:true});
       expeditionHud.draw(expedition,frame.fighters[0]);
     } else if (equipmentHud.open || stageSelectOpen || charSheetOpen) {
@@ -813,6 +851,7 @@ function loop(now: number): void {
       const globalFxDt = frameOut.bulletTimeActive ? rawDt * frameOut.timeScale : rawDt;
       replay.record(frameOut, globalFxDt);
       renderer.render(frameOut, rawDt, globalFxDt);
+      playBladeSounds(frameOut.pulses);
       hud.render(
         frameOut,
         ptr,
