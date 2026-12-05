@@ -1616,7 +1616,7 @@ export class CombatWorld {
       action.specialRule.bypassRatio >= 0.7;
 
     let remainingDamage = rawImpact;
-    let reduction = victim.derived.damageReduction;
+    let reduction = 0;
     let shieldStoppedLethal = false;
 
     // ==================== 第 2 层：偏转护盾 (Deflection Shield) ====================
@@ -1726,7 +1726,7 @@ export class CombatWorld {
     }
 
     const prevRatio = v.hp / v.maxHp;
-    const { damage: finalDmg, injury } = resolveBodyDamage(remainingDamage, reduction, victim.derived.scarThreshold, v.scars);
+    const { damage: finalDmg, injury } = resolveBodyDamage(remainingDamage, reduction, victim.derived.scarThreshold, v.scars, victim.derived.constitutionFactor);
     if (injury === 'scar') {
       v.scars++;
       this.emit({ kind: 'scar_inflicted', actorId: attacker.id, targetId: victim.id, summary: `${victim.name} 伤痕 ×${v.scars}` });

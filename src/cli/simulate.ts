@@ -1,5 +1,35 @@
-import { ArenaWorld, TacticalAIController } from '../arena/index.js';
-import { DEBUG_STAGE_PRESETS } from '../game/matchPresets.js';
+import { ArenaWorld, TacticalAIController, buildArchetypeForLevel, rest } from '../arena/index.js';
+import { DEBUG_STAGE_PRESETS, DEFAULT_MATCH_PRESET, clonePresetWithPlayerWeapon } from '../game/matchPresets.js';
+
+/** Reproduce sparring through the same controllers and clock as the playable arena. */
+export function simulateLevelDuels(): void {
+  const setups = [
+    ['ejector_katana', 'one_handed_sword'], ['one_handed_sword', 'ejector_katana'],
+    ['vector_duals', 'one_handed_sword'], ['one_handed_sword', 'one_handed_sword'],
+  ] as const;
+  for (const [hero, opponent] of setups) {
+    const preset = clonePresetWithPlayerWeapon(DEFAULT_MATCH_PRESET, hero, {
+      playerBuild: buildArchetypeForLevel('balanced_agent', 25), syncOpponentLevel: true,
+    });
+    const world = new ArenaWorld(preset.arenaRadius);
+    try {
+      for (const f of preset.fighters) {
+        const player = f.controllerKind === 'player';
+        world.spawnFighter({ ...f, gearTier: 1, weaponId: player ? hero : opponent }, player
+          ? { kind: 'player', useInstinct: true, update: self => rest(self.yaw) } : new TacticalAIController());
+      }
+      let ticks = 1, firstWoundSec: number | undefined;
+      let frame = world.step(1 / 60);
+      while (frame.winnerTeam === null && ticks < 18000) {
+        frame = world.step(1 / 60);
+        ticks++;
+        if (firstWoundSec === undefined && frame.fighters.some(f => f.hp < f.maxHp)) firstWoundSec = ticks / 60;
+      }
+      console.log(JSON.stringify({ hero, opponent, elapsedSec: ticks / 60, firstWoundSec, winner: frame.winnerTeam,
+        hp: frame.fighters.map(f => f.hp), stats: frame.matchStats }));
+    } finally { world.dispose(); }
+  }
+}
 
 export function simulateArena(): void {
   const presets = [DEBUG_STAGE_PRESETS[0]!, DEBUG_STAGE_PRESETS.find(p => p.fighters.length >= 4)!].filter(Boolean);
@@ -32,7 +62,7 @@ export function simulateArena(): void {
 
 /** Split by whole fight so adjacent samples never straddle training and validation. */
 export function fitContinuationValue() {
-  const weights = [0, 0, 0, 0, 0, 0];
+  const weights = [0, 0, 0, 0, 0];
   const rows: { x: number[]; y: number; test: boolean; weight: number }[] = [];
   const weapons = ['one_handed_sword', 'scythe', 'gunblade', 'ejector_katana'];
   let completed = 0;

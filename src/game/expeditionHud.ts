@@ -173,7 +173,7 @@ export class ExpeditionHud {
       this.box(r, 'rgba(15,29,34,.94)', '#485f60');
       this.text('探索菜单  F6', r.x + 10, r.y + 21, 12);
       this.drawMap(f, player, { x: r.x + 6, y: r.y + 30, w: r.w - 12, h: r.h - 52 }, false);
-      this.text('地图  M', r.x + 10, r.y + r.h - 7, 11, muted);
+      this.text('地图 M   ·   滚轮 / [ ] 转视角', r.x + 10, r.y + r.h - 7, 11, muted);
       const m = f.near(player.x, player.z);
       if (m && run.state === 'playing') {
         const label =

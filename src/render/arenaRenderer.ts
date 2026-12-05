@@ -10,6 +10,7 @@
 
 import * as THREE from 'three';
 import { buildExpeditionMesh } from './explorationTerrain.js';
+import { buildTrialGround } from './trialGround.js';
 import { CreatureModel, isCreature } from './expeditionCreatures.js';
 import type { ExplorationFloor } from '../game/exploration.js';
 import type { ArenaFrameOutput } from '../arena/arenaWorld.js';
@@ -75,6 +76,13 @@ export interface ScreenProjection {
   visible: boolean;
 }
 
+interface OrbitState {
+  speed: number;
+  edgeSeconds: number;
+  mode: 'watch' | 'correct' | 'manual';
+  subject: string;
+}
+
 export class ArenaRenderer {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene: THREE.Scene;
@@ -86,6 +94,7 @@ export class ArenaRenderer {
   private readonly actorsRoot = new THREE.Group();
   private readonly echoRoot = new THREE.Group();
   private readonly arenaRoot = new THREE.Group();
+  private trialGround?: THREE.Group;
   private expedition?: ExplorationFloor;
   private terrainMesh?: ReturnType<typeof buildExpeditionMesh>;
   private terrainRevision = -1;
@@ -117,6 +126,9 @@ export class ArenaRenderer {
 
   private camTarget = new THREE.Vector3(0, 0.72, 0);
   private camPos = new THREE.Vector3(0, 8.6, 10.2);
+  private orbit: OrbitState = { speed: 0, edgeSeconds: 0, mode: 'watch', subject: '' };
+  private readonly orbitProbe = new THREE.Vector3();
+  private readonly camFocusOffset = new THREE.Vector2();
   private camInitialized = false;
   private builtArenaRadius = -1;
   private shakeSeed = 0;
@@ -167,6 +179,8 @@ export class ArenaRenderer {
   captureVisualState(): {
     camTarget: THREE.Vector3;
     camPos: THREE.Vector3;
+    orbit: OrbitState;
+    camFocusOffset: THREE.Vector2;
     camInitialized: boolean;
     shakeSeed: number;
     bgColor: THREE.Color;
@@ -177,6 +191,8 @@ export class ArenaRenderer {
     return {
       camTarget: this.camTarget.clone(),
       camPos: this.camPos.clone(),
+      orbit: { ...this.orbit },
+      camFocusOffset: this.camFocusOffset.clone(),
       camInitialized: this.camInitialized,
       shakeSeed: this.shakeSeed,
       bgColor: (this.scene.background as THREE.Color).clone(),
@@ -190,6 +206,8 @@ export class ArenaRenderer {
   restoreVisualState(snap: ReturnType<ArenaRenderer['captureVisualState']>): void {
     this.camTarget.copy(snap.camTarget);
     this.camPos.copy(snap.camPos);
+    this.orbit = { ...snap.orbit };
+    this.camFocusOffset.copy(snap.camFocusOffset);
     this.camInitialized = snap.camInitialized;
     this.shakeSeed = snap.shakeSeed;
     (this.scene.background as THREE.Color).copy(snap.bgColor);
@@ -678,8 +696,14 @@ export class ArenaRenderer {
   }
 
   /** 渲染完整一帧八角笼多角色实战画面 */
-  render(frameOut: ArenaFrameOutput, rawDt: number, fxDt = rawDt): void {
-    if (!this.expedition) this.ensureArenaGeometry(frameOut.arenaRadius);
+  render(frameOut: ArenaFrameOutput, rawDt: number, fxDt = rawDt, manualYawDelta = 0): void {
+    if (frameOut.trial && !this.trialGround) {
+      this.trialGround = buildTrialGround();
+      this.scene.add(this.trialGround);
+    }
+    if (this.trialGround) this.trialGround.visible = !!frameOut.trial;
+    this.arenaRoot.visible = !this.expedition && !frameOut.trial;
+    if (this.arenaRoot.visible) this.ensureArenaGeometry(frameOut.arenaRadius);
     this.shakeSeed += fxDt * 60;
 
     // 清理已离场的角色视觉槽
@@ -967,7 +991,7 @@ export class ArenaRenderer {
     this.syncEchoFlashes(frameOut.echoFlashes, frameOut.fighters);
 
     // 3. 更新动作游戏动态跟拍运镜（偏向玩家、兼顾交战群体重心 + 受击微震 + 慢动作聚焦）
-    this.updateTacticalCamera(frameOut, rawDt);
+    this.updateTacticalCamera(frameOut, rawDt, manualYawDelta);
 
     // 「残影归一」慢动作（包含子弹时间内的残影归一）：柔和压低场景明度，让暗色残影与双眸光锋干净跳出而绝不刺眼糊屏
     const slowAmt = frameOut.echoSlowActive ? clamp01(frameOut.echoSlowFactor) : 0;
@@ -1420,34 +1444,81 @@ export class ArenaRenderer {
     );
   }
 
-  private updateTacticalCamera(frameOut: ArenaFrameOutput, rawDt: number): void {
+  private followCameraYaw(current: number, desired: number, limitDeg: number, track: boolean,
+    subject: string, manualDelta: number, dt: number): number {
+    if (!this.camInitialized || subject !== this.orbit.subject) {
+      this.orbit = { speed: 0, edgeSeconds: 0, mode: 'watch', subject };
+    }
+    const orbit = this.orbit;
+    if (manualDelta) {
+      orbit.mode = 'manual';
+      orbit.speed = orbit.edgeSeconds = 0;
+      return current + manualDelta;
+    }
+    if (!this.camInitialized || !track) {
+      if (orbit.mode !== 'manual') orbit.mode = 'watch';
+      orbit.speed = orbit.edgeSeconds = 0;
+      return current;
+    }
+
+    this.camera.updateMatrixWorld();
+    const ndc = this.orbitProbe.project(this.camera);
+    const edge = ndc.z < -1 || ndc.z > 1 ? Infinity : Math.max(Math.abs(ndc.x), Math.abs(ndc.y));
+    if (edge < 0.66) {
+      orbit.mode = 'watch';
+      orbit.edgeSeconds = 0;
+    } else if (orbit.mode === 'watch') {
+      orbit.edgeSeconds = edge > 0.86 ? orbit.edgeSeconds + dt : 0;
+      if (orbit.edgeSeconds >= 0.30) orbit.mode = 'correct';
+    }
+    if (orbit.mode !== 'correct') {
+      const brake = -Math.expm1(-10 * dt);
+      const travel = orbit.speed * brake / 10;
+      orbit.speed *= 1 - brake;
+      return current + travel;
+    }
+    const delta = desired - current;
+    let arc = Math.atan2(Math.sin(delta), Math.cos(delta));
+    // 正后方换侧时沿原转向继续，避免在 ±π 之间来回改向。
+    if (Math.abs(arc) > Math.PI * 0.97 && Math.abs(orbit.speed) > 0.04) {
+      arc = Math.sign(orbit.speed) * Math.abs(arc);
+    }
+    const limit = THREE.MathUtils.degToRad(limitDeg);
+    const error = Math.max(0, Math.abs(arc) - THREE.MathUtils.degToRad(4));
+    const wanted = Math.sign(arc) * Math.min(limit, error * 1.2);
+    const initial = THREE.MathUtils.clamp(orbit.speed, -limit, limit);
+    const response = 3;
+    const blend = -Math.expm1(-response * dt);
+    orbit.speed = lerp(initial, wanted, blend);
+    return current + wanted * dt + (initial - wanted) * blend / response;
+  }
+
+  private updateTacticalCamera(frameOut: ArenaFrameOutput, rawDt: number, manualYawDelta = 0): void {
     const fighters = frameOut.fighters;
     if (fighters.length === 0) return;
 
     const player = fighters.find((f) => f.controllerKind === 'player') ?? fighters[0]!;
-    const aliveEnemies = fighters.filter((f) => f.team !== player.team && f.state !== 'dead');
-
-    let focusX = player.x;
-    let focusZ = player.z;
-    let spread = 3.2;
-
-    if (!this.expedition && aliveEnemies.length > 0) {
-      let sumX = 0;
-      let sumZ = 0;
-      let maxD = 0;
-      for (const e of aliveEnemies) {
-        sumX += e.x;
-        sumZ += e.z;
-        const d = Math.hypot(e.x - player.x, e.z - player.z);
-        if (d > maxD) maxD = d;
-      }
-      const ex = sumX / aliveEnemies.length;
-      const ez = sumZ / aliveEnemies.length;
-      // 65% 锁定玩家、35% 照顾对手位置，让双方始终处于黄金构图区内
-      focusX = lerp(player.x, ex, 0.36);
-      focusZ = lerp(player.z, ez, 0.36);
-      spread = maxD;
-    }
+    const liveEnemy = (id?: string | null) => id ? fighters.find(f =>
+      f.id === id && f.team !== player.team && f.state !== 'dead') : undefined;
+    const enemy = player.state === 'dead' ? undefined :
+      liveEnemy(player.instinctTargetId) ?? liveEnemy(player.lockedTargetId);
+    const spread = enemy ? Math.hypot(enemy.x - player.x, enemy.z - player.z) : 3.2;
+    const offsetX = this.camTarget.x - this.camPos.x;
+    const offsetZ = this.camTarget.z - this.camPos.z;
+    const currentYaw = this.camInitialized ? Math.atan2(offsetX, offsetZ) : Math.PI;
+    const desiredYaw = enemy && spread > 0.05 ? Math.atan2(enemy.x - player.x, enemy.z - player.z)
+      : player.yaw + attackHeadYaw(player.kinematicFrame);
+    const track = enemy ? spread > 0.05 : player.state === 'move' && !frameOut.bulletTimeActive;
+    const limitDeg = enemy ? lerp(14, 32, THREE.MathUtils.smoothstep(spread, 1.4, 5)) : 22;
+    // 观察敌人躯干或前方四米的路面；只在它持续贴近画面边缘时调整方位。
+    const ahead = enemy ? spread : 4;
+    this.orbitProbe.set(player.x + Math.sin(desiredYaw) * ahead, enemy ? 0.9 : 0.1, player.z + Math.cos(desiredYaw) * ahead);
+    const yaw = this.followCameraYaw(currentYaw, desiredYaw, limitDeg, track, enemy?.id ?? player.id, manualYawDelta, rawDt);
+    const forwardX = Math.sin(yaw), forwardZ = Math.cos(yaw);
+    const framedDistance = frameOut.trial ? Math.min(14, spread) : spread;
+    const targetWeight = spread > 0 ? 0.36 * framedDistance / spread : 0;
+    let focusX = enemy ? lerp(player.x, enemy.x, targetWeight) : player.x + forwardX * 1.25;
+    let focusZ = enemy ? lerp(player.z, enemy.z, targetWeight) : player.z + forwardZ * 1.25;
 
     if (frameOut.echoSlowActive && frameOut.echoConvergencePoint) {
       const bf = clamp01(frameOut.echoSlowFactor) * 0.46;
@@ -1455,25 +1526,26 @@ export class ArenaRenderer {
       focusZ = lerp(focusZ, frameOut.echoConvergencePoint.z, bf);
     }
 
-    const desiredTarget = new THREE.Vector3(focusX, 0.72, focusZ);
+    // 单独缓动相对玩家的取景偏移，换敌不甩画面，跑动时镜头仍能跟上玩家。
+    const leadX = focusX - player.x, leadZ = focusZ - player.z;
+    const leadDelta = Math.hypot(leadX - this.camFocusOffset.x, leadZ - this.camFocusOffset.y);
+    const leadAlpha = this.camInitialized ? Math.min(-Math.expm1(-2 * rawDt), 3.5 * rawDt / Math.max(leadDelta, 1e-6)) : 1;
+    this.camFocusOffset.x = lerp(this.camFocusOffset.x, leadX, leadAlpha);
+    this.camFocusOffset.y = lerp(this.camFocusOffset.y, leadZ, leadAlpha);
+    const desiredTarget = new THREE.Vector3(player.x + this.camFocusOffset.x, 0.72, player.z + this.camFocusOffset.y);
     const echoZoom = frameOut.echoSlowActive ? lerp(1.0, 0.78, clamp01(frameOut.echoSlowFactor)) : 1.0;
-    const zoomScale =
-      lerp(0.94, 1.32, clamp01((spread - 2.6) / 7.5)) * (frameOut.bulletTimeActive ? 0.93 : 1.0) * echoZoom;
-    const desiredPos = new THREE.Vector3(
-      focusX + 0.0,
-      8.15 * zoomScale,
-      focusZ + 9.45 * zoomScale,
+    const zoomScale = Math.max(lerp(0.94, 1.32, clamp01((framedDistance - 2.6) / 7.5)), framedDistance * 0.105)
+      * (frameOut.bulletTimeActive ? 0.93 : 1.0) * echoZoom;
+    const alpha = this.camInitialized ? 1 - Math.exp(-6.5 * rawDt) : 1;
+    this.camTarget.lerp(desiredTarget, alpha);
+    const zoomAlpha = this.camInitialized ? -Math.expm1(-2.5 * rawDt) : 1;
+    const radius = lerp(Math.hypot(offsetX, offsetZ), 9.45 * zoomScale, zoomAlpha);
+    this.camPos.set(
+      this.camTarget.x - forwardX * radius,
+      lerp(this.camPos.y, 8.15 * zoomScale, zoomAlpha),
+      this.camTarget.z - forwardZ * radius,
     );
-
-    if (!this.camInitialized) {
-      this.camTarget.copy(desiredTarget);
-      this.camPos.copy(desiredPos);
-      this.camInitialized = true;
-    } else {
-      const alpha = 1 - Math.exp(-6.5 * rawDt);
-      this.camTarget.lerp(desiredTarget, alpha);
-      this.camPos.lerp(desiredPos, alpha);
-    }
+    this.camInitialized = true;
 
     // 命中/弹反/拼刀屏幕高频微震
     const shake = frameOut.cameraShake;

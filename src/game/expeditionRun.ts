@@ -1,12 +1,12 @@
 import {
   ArenaWorld,
-  rest,
   type ArenaFrameOutput,
   type FighterConfig,
   type FighterController,
   type FighterSnapshot,
 } from '../arena/index.js';
 import { getCreatureProfile } from '../arena/creatureKits.js';
+import { humanoidController } from './humanoidController.js';
 import { creatureController } from './creatureController.js';
 import { ExplorationFloor, MAX_ENCOUNTER_HUMANOIDS, type ExplorationMode, type Resident } from './exploration.js';
 
@@ -35,50 +35,7 @@ export class ExpeditionRun {
   private residentController(r: Resident): FighterController {
     const profile = getCreatureProfile(r.weapon);
     if (profile) return creatureController(profile, this.world, this.floor);
-    const reach = 1.65;
-    const interval = r.champion ? 1.65 : 2.5;
-    let nextAttack = this.world.elapsedWorldTime + 0.65;
-    let attacks = 0;
-    return {
-      kind: 'ai',
-      update: (self, all) => {
-        const input = rest(self.yaw);
-        const target = all.find(actor => actor.controllerKind === 'player' && actor.state !== 'dead');
-        if (!target || self.state === 'dead' || self.state === 'attack' ||
-            self.state === 'hitstun' || self.state === 'stagger') return input;
-        const distance = Math.hypot(target.x - self.x, target.z - self.z);
-        const now = this.world.elapsedWorldTime;
-        const next = attacks + 1;
-        const fold = r.champion && next % 4 === 2 && self.resonanceCharges;
-        const weaponReady = r.humanoid && !fold && now >= nextAttack;
-        if ((!weaponReady && distance > reach) || !this.floor.lineOpen(self.x, self.z, target.x, target.z)) {
-          const p = this.floor.nextStep(self.x, self.z, target.x, target.z);
-          const dx = p.x - self.x, dz = p.z - self.z, length = Math.hypot(dx, dz);
-          if (length > 0.01) {
-            input.moveX = dx / length;
-            input.moveZ = dz / length;
-          }
-          return input;
-        }
-        input.hasAim = true;
-        input.aimYaw = Math.atan2(target.x - self.x, target.z - self.z);
-        if (now >= nextAttack) {
-          if (fold) input.resonancePressed = true;
-          else {
-            const choice = r.champion && next % 4 === 0 && self.ultimateEnergy >= 100 ? 'ultimatePressed'
-              : r.champion && next % 3 === 0 && self.skillCd <= 0 ? 'skillPressed' : 'lightPressed';
-            const aimed = this.world.aimNpcAttack(self.id, target.id, choice);
-            if (!aimed[choice]) return aimed;
-            Object.assign(input, aimed);
-          }
-          attacks = next;
-          nextAttack = now + interval;
-        } else if (r.humanoid && attacks > 0 && now > nextAttack - 0.45) {
-          input.guardHeld = true;
-        }
-        return input;
-      },
-    };
+    return humanoidController(this.world, this.floor, r.champion);
   }
   private syncResidents(player: FighterSnapshot, frame: ArenaFrameOutput) {
     const floor = this.floor;

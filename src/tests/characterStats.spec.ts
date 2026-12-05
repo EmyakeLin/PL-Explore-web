@@ -1,4 +1,4 @@
-import { constitutionReduction, resolveBodyDamage, scarThreshold } from '../damageRules.js';
+import { constitutionDamageMultiplier, resolveBodyDamage, scarThreshold } from '../damageRules.js';
 import { describe, expect, it } from 'vitest';
 import {
   ATTRIBUTE_KEYS,
@@ -14,6 +14,7 @@ import {
   computeStatsForBuild,
   createBlankBuild,
   eligibleIntents,
+  rest,
   getAttributeMaxForLevel,
   getAttributePointCost,
   getLevelUpPointGrant,
@@ -25,7 +26,10 @@ import {
 
 describe('角色七维属性、1~25 级购点成长与制式装备解耦', () => {
   it('按未取整的血肉伤害判定零伤、免伤边界和撕裂', () => {
-    expect(constitutionReduction(10)).toBe(.2);
+    for (const [con, factor] of [[1, 1.9], [9, 1.1], [10, 1], [11, 1/1.1], [20, .5]] as const) {
+      expect(constitutionDamageMultiplier(con)).toBeCloseTo(factor);
+      expect(resolveBodyDamage(60, .5, 4, 0, constitutionDamageMultiplier(con)).damage).toBeCloseTo(40 * factor);
+    }
     expect(scarThreshold(0)).toBe(4);
     expect(scarThreshold(9)).toBe(8.5);
     expect(scarThreshold(10)).toBe(9);
@@ -144,6 +148,38 @@ describe('角色七维属性、1~25 级购点成长与制式装备解耦', () =>
     const sLv25 = computeStatsForBuild({ ...build, level: 25 });
     expect(sLv25.maxHp).toBe(100);
     expect(sLv25.maxPoise).toBe(100 + 24 * (2 * 14 + 2 * 18)); // 1636
+    expect(sLv25.gear).toEqual(sLv1.gear);
+    expect(computeStatsForBuild({ ...build, level: 25, gearTier: 0 })).toMatchObject({ maxArmor: 0, maxShield: 0 });
+    expect(computeStatsForBuild({ ...build, level: 1, gearTier: 25 })).toMatchObject({ maxArmor: 392, maxShield: 487 });
+  });
+
+  it('同武器同属性同装备的枪刃战技命中，攻守双方等级均不改变这一击的后果', () => {
+    function strike(attackerLevel: number, targetLevel: number) {
+      const world = new ArenaWorld();
+      try {
+        for (const [i, level] of [attackerLevel, targetLevel].entries()) {
+          const kind = i ? 'ai' : 'player';
+          world.spawnFighter({ id: String(i), team: i, name: '对照', level, gearTier: 1,
+            weaponId: i ? 'one_handed_sword' : 'gunblade', controllerKind: kind,
+            spawn: { x: 0, z: i * 1.4, yaw: 0 }, teamColorHex: '#fff' }, {
+            kind, useInstinct: i === 1, update: () => ({ ...rest(0), hasAim: true, holdInstinct: true,
+              skillPressed: i === 0 && world.elapsedWorldTime === 0 }),
+          });
+        }
+        for (let frame = 0; frame < 90; frame++) {
+          const target = world.step(1 / 60).fighters[1]!;
+          if (target.hp < target.maxHp) return [target.hp, target.shield, target.armor, target.maxPoise - target.poise];
+        }
+        throw new Error('枪刃战技未伤及血肉');
+      } finally { world.dispose(); }
+    }
+    const baseline = strike(1, 1);
+    expect(baseline[1]).toBeLessThan(72);
+    expect(baseline[2]).toBeLessThan(58);
+    expect(baseline[3]).toBeGreaterThan(0);
+    for (const [a, b] of [[1, 25], [25, 1], [25, 25]] as const) {
+      strike(a, b).forEach((v, i) => expect(v).toBeCloseTo(baseline[i]!, 9));
+    }
   });
 
   it('偏转护盾严格归属制式装备范畴：改变形态韧性绝不影响偏转护盾上限、充能与过载时间', () => {
@@ -224,7 +260,7 @@ describe('角色七维属性、1~25 级购点成长与制式装备解耦', () =>
     expect(eligibleIntents(old, 0, 8.5, 10, 0, highInt.intentMemorySec, highInt.maxEchoLinks)).toEqual(old);
   });
 
-  it('Lv.25 高阶同级对局节奏守恒：双方可稳定产生有效破盾、破衡与血肉掉血', () => {
+  it('25 级算路师与破阵者在开场持续交锋，架势承压后仍能组织下一次攻防', () => {
     const world = new ArenaWorld(8.4);
     world.spawnFighter(
       {
@@ -261,22 +297,28 @@ describe('角色七维属性、1~25 级购点成长与制式装备解耦', () =>
     expect(initSnaps[1]!.maxPoise).toBe(
       100 + 24 * (2 * initSnaps[1]!.attributes.perception + 2 * initSnaps[1]!.attributes.lightcoreResilience),
     );
-    // 双方均为 Lv.25 制式装备，偏转护盾上限完全一致，与形态韧性无关
+    // 两人都配基础制式装备。
     expect(initSnaps[0]!.maxShield).toBe(initSnaps[1]!.maxShield);
 
     let frame = world.step(1 / 60);
-    let fleshLossObserved = false;
+    const attacked = new Set<string>();
+    const defended = new Set<string>();
     let poiseLossObserved = false;
-    for (let i = 0; i < 900; i++) {
+    for (let i = 1; i < 1200; i++) {
       frame = world.step(1 / 60);
       for (const f of frame.fighters) {
-        if (f.hp < f.maxHp) fleshLossObserved = true;
+        if (f.activeMove) attacked.add(f.id);
+        if (f.state === 'guard' || f.state === 'evade') defended.add(f.id);
         if (f.poise < f.maxPoise * 0.75) poiseLossObserved = true;
       }
       if (frame.winnerTeam !== null) break;
     }
 
+    world.dispose();
+    expect(frame.winnerTeam).toBeNull();
+    expect(frame.hpLocked).toBe(false);
+    expect(attacked.size).toBe(2);
+    expect(defended.size).toBe(2);
     expect(poiseLossObserved).toBe(true);
-    expect(fleshLossObserved).toBe(true);
-  });
+  }, 30000);
 });

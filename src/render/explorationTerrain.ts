@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CELL, PORT, type ExplorationFloor } from '../game/exploration.js';
 
-type Block = [number, number, number, number, number, number, THREE.ColorRepresentation];
+export type Block = [number, number, number, number, number, number, THREE.ColorRepresentation];
 /** Surface silhouettes and collision are built from the same square cells. */
 export function buildExpeditionMesh(floor: ExplorationFloor) {
   const blocks: Block[] = [];
@@ -85,6 +85,11 @@ export function buildExpeditionMesh(floor: ExplorationFloor) {
       for (const sign of [-1, 1]) add(x + sign * 0.61, 0.66, z, 0.15, 1.34, 0.23, '#665353');
     }
   }
+  return buildBlockMesh(blocks);
+}
+
+export function buildBlockMesh(blocks: Block[]) {
+  const color = new THREE.Color();
   const geometry = new THREE.BoxGeometry(1, 1, 1);
   const normals = geometry.getAttribute('normal');
   const shades = new Float32Array(normals.count * 3);

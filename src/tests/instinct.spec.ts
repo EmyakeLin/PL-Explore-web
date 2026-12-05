@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { ArenaWorld, TacticalAIController, marginalCredits, rest,
+import { ArenaWorld, TacticalAIController, buildArchetypeForLevel, marginalCredits, rest,
   type FighterConfig, type FighterInput, type FighterSnapshot } from '../arena/index.js';
+import { DEFAULT_MATCH_PRESET, clonePresetWithPlayerWeapon } from '../game/matchPresets.js';
 
 function fighter(id: string, team: number, z: number): FighterConfig {
   return { id, name: id, team, level: 1, weaponId: 'gunblade', teamColorHex: '#abcdef',
@@ -18,6 +19,70 @@ function manualArena(command: (self: FighterSnapshot, t: number) => Partial<Figh
 }
 
 describe('武者本能与接管', () => {
+  it('同属性同装备面对两米巨剑，受训者能找到横移并在实战保留闪避', () => {
+    function faceGreatsword(level: number) {
+      const world = new ArenaWorld(10);
+      try {
+        world.spawnFighter({ ...fighter('reader', 0, 0), level, gearTier: 1, weaponId: 'one_handed_sword' }, {
+          kind: 'player', useInstinct: true, update: self => ({
+            ...rest(self.yaw), holdInstinct: world.elapsedWorldTime < .85,
+          }),
+        });
+        world.spawnFighter({ ...fighter('source', 1, 2), gearTier: 1, weaponId: 'greatsword' }, {
+          kind: 'ai', update: () => ({ ...rest(Math.PI), hasAim: true,
+            skillPressed: world.elapsedWorldTime >= .6 && world.elapsedWorldTime < .63 }),
+        });
+        let review: NonNullable<ReturnType<ArenaWorld['getDecisionForecast']>>['lastThreatReview'];
+        while (world.elapsedWorldTime < 1.4) {
+          world.step(1/60);
+          review ??= world.getDecisionForecast('reader')?.lastThreatReview;
+        }
+        return { review: review!, actor: world.getSnapshots()[0]! };
+      } finally { world.dispose(); }
+    }
+    const novice = faceGreatsword(1), veteran = faceGreatsword(25);
+    expect(novice.actor.attributes).toEqual(veteran.actor.attributes);
+    expect(novice.review.time).toBe(veteran.review.time);
+    expect(novice.review.viable).toEqual(['evadeBack']);
+    expect(veteran.review.viable).toEqual(expect.arrayContaining(['evadeBack', 'left', 'right']));
+    expect(novice.review.selected).toBe('evadeBack');
+    expect(['left','right']).toContain(veteran.review.selected);
+    for (const { actor } of [novice, veteran]) {
+      expect(actor.hp).toBe(100);
+      expect(actor.shield).toBe(72);
+    }
+    expect(novice.actor.evadeCd).toBeGreaterThan(0);
+    expect(veteran.actor.evadeCd).toBe(0);
+  });
+  it('标准 25 级切磋双方在开场二十秒内多次出手、接触并保持作战能力', () => {
+    const preset = clonePresetWithPlayerWeapon(DEFAULT_MATCH_PRESET, 'ejector_katana', {
+      playerBuild: buildArchetypeForLevel('balanced_agent', 25), syncOpponentLevel: true,
+    });
+    const world = new ArenaWorld(preset.arenaRadius);
+    try {
+      for (const f of preset.fighters) {
+        world.spawnFighter(f, f.controllerKind === 'player'
+          ? { kind: 'player', useInstinct: true, update: self => rest(self.yaw) }
+          : new TacticalAIController());
+      }
+      const starts = [0, 0];
+      const previous: (string | undefined)[] = [];
+      let frame = world.step(1 / 60);
+      for (let i = 1; i < 1200 && frame.winnerTeam === null; i++) {
+        frame = world.step(1 / 60);
+        frame.fighters.forEach((fighter, index) => {
+          const move = fighter.activeMove?.id;
+          if (move && move !== previous[index]) starts[index]!++;
+          previous[index] = move;
+        });
+      }
+      expect(frame.winnerTeam).toBeNull();
+      expect(frame.hpLocked).toBe(false);
+      expect(Math.min(...starts)).toBeGreaterThanOrEqual(2);
+      expect(frame.matchStats.hitsLanded + frame.matchStats.hitsTaken).toBeGreaterThan(0);
+      expect(frame.matchStats.perfectParries + frame.matchStats.perfectEvades + frame.matchStats.clashes).toBeGreaterThan(0);
+    } finally { world.dispose(); }
+  }, 30000);
   it('二十五级本能从十米外先接近，第一记单手剑普攻能碰到站定的一级对手', () => {
     const world = new ArenaWorld();
     try {
@@ -30,6 +95,7 @@ describe('武者本能与接管', () => {
         const frame = world.step(1 / 60), [hero, target] = frame.fighters;
         if (hero!.activeMove && !firstMove) {
           firstMove = hero!.activeMove.id;
+          expect(hero!.instinctTargetId).toBe(target!.id);
           expect(Math.hypot(hero!.x - target!.x, hero!.z - target!.z)).toBeLessThan(4);
         }
         contact = frame.matchStats.hitsLanded > 0;

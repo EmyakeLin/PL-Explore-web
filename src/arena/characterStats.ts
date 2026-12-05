@@ -72,7 +72,7 @@ export const ATTRIBUTE_META: Record<AttributeKey, AttributeMeta> = {
     label: '体质',
     shortLabel: '体',
     accentHex: '#38d9a9',
-    summary: '每点体质 +2% 减伤比例 · 体力上限与恢复 · 抗硬直',
+    summary: '体质10承受原伤 · 高于10每点增加10%减伤比例，低于10每点多承伤10% · 抗硬直',
   },
   intelligence: {
     key: 'intelligence',
@@ -125,7 +125,7 @@ export interface CharacterBuildConfig {
   originMinor: AttributeKey;
   /** 可选：所选流派原型 ID */
   archetypeId?: string;
-  /** 可选：显式指定制式防护装备阶位（默认与角色等级一致） */
+  /** 已装备的制式防护阶位；未指定时配发一阶基础装备。 */
   gearTier?: number;
 }
 
@@ -333,6 +333,8 @@ export function createBlankBuild(
 
 /** 制式防护装备生成（偏转护盾 & 物理护甲属于制式装备范畴，与角色形态韧性无关） */
 export function createStandardGearForTier(gearTier: number): StandardGearLoadout {
+  if (gearTier === 0) return { gearTier: 0, label: '未装备制式防护', maxShield: 0,
+    shieldRegenRate: 0, shieldOverloadSec: 0, shieldRebootRatio: 0, maxArmor: 0 };
   const tier = clampPlayerLevel(gearTier);
   const scale = 1 + (tier - 1) * 0.24;
   const maxShield = Math.round(72 * scale);

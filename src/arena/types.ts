@@ -2,7 +2,7 @@
  * 光点计划：八角笼 — 通用多角色实时战斗核心类型（严格数据驱动，零角色硬编码）
  */
 
-import { CHARACTER_HP, constitutionReduction, scarThreshold } from '../damageRules.js';
+import { CHARACTER_HP, constitutionDamageMultiplier, scarThreshold } from '../damageRules.js';
 import type * as THREE from 'three';
 import type { KinematicFrame, KinematicMoveSpec } from '../render/swingRig.js';
 import type { AttackPoseTransition } from './attackPose.js';
@@ -60,8 +60,6 @@ export interface BaseCombatStats {
   evadeInvulnSec: number;
   parryWindowSec: number;
   reactivePrepDuration: number;
-  attackPower: number;
-  balancePower: number;
   clashImpulseMult: number;
   weaponHandlingRatio: number;
   armorWearBonus: number;
@@ -75,8 +73,8 @@ export interface BaseCombatStats {
   valleyThresholdShift: number;
   clashRecoveryMult: number;
   allyComboMult: number;
-  /** 体质提供的血肉减伤比例 */
-  damageReduction: number;
+  /** 体质对穿过盾甲的血肉伤害所乘的倍率。 */
+  constitutionFactor: number;
   scarThreshold: number;
   /** 形态韧性带来的强控与失衡时长缩放 */
   controlDurationScale: number;
@@ -103,7 +101,7 @@ export function computeStatsForBuild(
 ): BaseCombatStats {
   const lv = clampPlayerLevel(build.level);
   const attrs: SevenAttributes = { ...build.attributes };
-  const gear = createStandardGearForTier(build.gearTier ?? lv);
+  const gear = createStandardGearForTier(build.gearTier ?? 1);
 
   const mStr = attributeModifier(attrs.strength);
   const mDex = attributeModifier(attrs.dexterity);
@@ -115,8 +113,6 @@ export function computeStatsForBuild(
 
   const maxHp = CHARACTER_HP;
   const maxPoise = 100 + (lv - 1) * (2 * attrs.perception + 2 * attrs.lightcoreResilience);
-  const levelAtkScale = 1.0 + (lv - 1) * 0.24;
-  const levelBalScale = 1.0 + (lv - 1) * 0.48;
 
   const maxStamina = Math.round(100 + clampStat(mCon + mDex, -2, 10) * 7);
   const balanceRegenRate = Number((maxPoise * 0.18 * clampStat(1 + mLr * 0.06, 0.85, 1.35)).toFixed(2));
@@ -142,8 +138,6 @@ export function computeStatsForBuild(
     evadeInvulnSec: Number(clampStat(0.25 + mPer * 0.018 + mDex * 0.008, 0.20, 0.36).toFixed(3)),
     parryWindowSec: Number(clampStat(0.24 + mPer * 0.024, 0.18, 0.36).toFixed(3)),
     reactivePrepDuration: Number(clampStat(2.8 + mDex * 0.35, 2.0, 4.6).toFixed(2)),
-    attackPower: Number((levelAtkScale * clampStat(1 + mStr * 0.045, 0.86, 1.25)).toFixed(3)),
-    balancePower: Number((levelBalScale * clampStat(1 + mStr * 0.045 + mCha * 0.02, 0.85, 1.35)).toFixed(3)),
     clashImpulseMult: Number(clampStat(1 + mStr * 0.06, 0.85, 1.32).toFixed(3)),
     weaponHandlingRatio: computeWeaponHandlingRatio(attrs.strength, requiredStrength),
     armorWearBonus: Number(clampStat(1 + mStr * 0.05, 0.88, 1.28).toFixed(3)),
@@ -157,7 +151,7 @@ export function computeStatsForBuild(
     valleyThresholdShift: Number(clampStat(mCha * 0.012, -0.02, 0.06).toFixed(3)),
     clashRecoveryMult: Number(clampStat(1 + mCha * 0.12, 0.76, 1.65).toFixed(3)),
     allyComboMult: Number(clampStat(1 + mCha * 0.10, 0.80, 1.55).toFixed(3)),
-    damageReduction: constitutionReduction(attrs.constitution),
+    constitutionFactor: constitutionDamageMultiplier(attrs.constitution),
     scarThreshold: scarThreshold(attrs.lightcoreResilience),
     controlDurationScale: Number(clampStat(1 - mLr * 0.055, 0.70, 1.15).toFixed(3)),
     hitstunScale: Number(clampStat(1 - mCon * 0.035, 0.82, 1.10).toFixed(3)),
@@ -167,7 +161,7 @@ export function computeStatsForBuild(
 }
 
 /**
- * 统一白板等级属性公式（全七维基准 10、调整值全为 0 + 同阶制式装备）：
+ * 白板七维均为 10，配基础制式装备。
  * 保证同等级白板角色拥有完全一致的基础体能与四层防线基准。
  */
 export function computeBlankStatsForLevel(level: number): BaseCombatStats {
@@ -468,7 +462,7 @@ export interface WeaponCombatKit {
 }
 
 export interface FighterConfig {
-  /** Authored humanoid opponents in exploration. */
+  /** Authored humanoid opponents in exploration and survival trials. */
   encounterRole?: 'patrol' | 'warden';
   resonanceSkill?: 'res_space_fold_step';
   weaponOrder?: string[];
@@ -485,7 +479,7 @@ export interface FighterConfig {
   build?: CharacterBuildConfig;
   /** 可选：按预设流派原型在 config.level 下自动生成合法购点方案 */
   archetypeId?: string;
-  /** 可选：显式指定制式防护装备阶位（默认与等级一致） */
+  /** 已装备的制式防护阶位；未指定时配发一阶基础装备。 */
   gearTier?: number;
 }
 
@@ -547,7 +541,6 @@ export interface FighterSnapshot {
   maxFormIntegrity: number;
   maxEchoLinks: number;
   intentMemorySec: number;
-  attackPower: number;
   moveSpeed: number;
   weaponId: string;
   weaponName: string;
@@ -618,6 +611,8 @@ export interface FighterSnapshot {
 
   /** 当前锁定的目标 ID（优先上一个攻击过的存活敌人，否则最近存活敌方） */
   lockedTargetId: string | null;
+  /** 本能正在执行的指令所指向的敌人；出招后保留该招的目标。 */
+  instinctTargetId?: string;
   /** 当前全局是否处于子弹时间（常规锁敌 vs 子弹时间鼠标瞄准） */
   bulletTimeActive: boolean;
 

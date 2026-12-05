@@ -150,6 +150,9 @@ interface BufferedAction {
 }
 
 interface FighterRuntime {
+  nextThreatReview?: number;
+  defensiveReply?: { choice: Choice; yaw: number };
+  lastThreatReview?: { time: number; considered: Choice[]; viable: Choice[]; selected?: Choice };
   startFrame: number;
   nextDecision: number;
   motionX: number;
@@ -208,6 +211,7 @@ interface FighterRuntime {
   hitstunDuration: number;
 
   activeMove: CombatMoveDef | null;
+  activeInstinctTargetId?: string;
   attackTransition?: AttackPoseTransition;
   comboInputUntil?: number;
   /** The current attack or evade belongs to a player order, including its recovery. */
@@ -315,6 +319,8 @@ export interface BulletTimePreview {
 }
 
 export interface ArenaFrameOutput {
+  /** Survival reinforcements count living hostiles within 20 m of the player. */
+  trial?: { alive: number; nextSpawnSec: number };
   fighters: FighterSnapshot[];
   pulses: WorldVfxPulse[];
   projectiles: ProjectileSnapshot[];
@@ -397,6 +403,15 @@ function windupBoundary(move: CombatMoveDef): number {
   return first ? first.start + first.tWind : move.startupSec * 0.72;
 }
 
+function contactHandling(f: FighterRuntime): number {
+  return f.stats.weaponHandlingRatio * (f.config.encounterRole === 'patrol' ? 0.65 : 1);
+}
+
+function combatReadiness(f: FighterRuntime): number {
+  return Math.min(f.guardIntegrity, f.weaponInPosition, f.poise / f.stats.maxPoise,
+    f.stats.maxShield ? f.shield / f.stats.maxShield : 1);
+}
+
 function projectileSpec(move: CombatMoveDef, hw?: HitWindowSpec): ProjectileSpawnSpec {
   return hw?.spawnProjectiles ?? move.projectile ?? { speed: 18, maxRange: Math.max(4, move.reach), radius: 0.24 };
 }
@@ -415,6 +430,8 @@ function rootOffset(move: CombatMoveDef, time: number): number {
 }
 
 export interface CombatTerrain {
+  /** Fraction of the player's maximum health restored per world second at this position. */
+  healingRateAt?(x: number, z: number): number;
   nextStep(ax:number,az:number,bx:number,bz:number): {x:number;z:number};
   clamp(x: number, z: number, radius: number): ReturnType<typeof clampToOctagon>;
   lineOpen(ax: number, az: number, bx: number, bz: number): boolean;
@@ -485,7 +502,13 @@ export class ArenaWorld {
   invalidateBranches(): void {
     this.history.length = this.planningJobs.length = this.echoJobs.length = this.intentPool.length = 0;
     this.reviewAt.clear();
-    for (const f of this.fighters) { f.alternatives = []; f.choiceTarget = ''; }
+    for (const f of this.fighters) {
+      f.alternatives = [];
+      f.choiceTarget = '';
+      f.nextThreatReview = undefined;
+      f.defensiveReply = undefined;
+      f.lastThreatReview = undefined;
+    }
   }
 
   sleepFighter(id: string): void {
@@ -503,6 +526,20 @@ export class ArenaWorld {
     this.fighters.push(f);
     this.invalidateBranches();
     return true;
+  }
+
+  removeDefeatedOpponents(): boolean {
+    let removed = false;
+    for (let i = this.fighters.length - 1; i >= 0; i--) {
+      const f = this.fighters[i]!;
+      if (f.state !== 'dead' || f.stateTime < 1.5 || f.config.controllerKind === 'player' ||
+          this.projectiles.some(p => p.ownerId === f.config.id)) continue;
+      this.fighters.splice(i, 1);
+      f.controller.dispose?.();
+      removed = true;
+    }
+    if (removed) this.invalidateBranches();
+    return removed;
   }
 
   restoreTraveller(snapshot: FighterSnapshot, newFloor = false) {
@@ -621,7 +658,7 @@ export class ArenaWorld {
         maxShield: 0, shieldRegenRate: 0, maxArmor: creature.armor };
     } else if (config.encounterRole === 'patrol') {
       stats = { ...stats, maxPoise: 56, maxShield: 16, shieldRegenRate: 0, maxArmor: 24,
-        moveSpeed: 2.75, attackPower: stats.attackPower * 0.65, balancePower: stats.balancePower * 0.65 };
+        moveSpeed: 2.75 };
     }
     const weaponState: WeaponBlackboard = { ...kit.initialWeaponState };
     const clamped = this.bound(config.spawn.x, config.spawn.z, stats.radius);
@@ -724,7 +761,9 @@ export class ArenaWorld {
   getDecisionForecast(actorId: string) {
     const fighter = this.fighters.find(f => f.config.id === actorId);
     if (!fighter) return null;
+    const review = fighter.lastThreatReview;
     return { choice: fighter.choice, target: fighter.choiceTarget, takeover: { ...fighter.takeover },
+      lastThreatReview: review && { ...review, considered: [...review.considered], viable: [...review.viable] },
       actions: fighter.alternatives.map(a => ({ ...a, values: [...a.values] })) };
   }
 
@@ -940,7 +979,6 @@ export class ArenaWorld {
       maxFormIntegrity: f.stats.maxFormIntegrity,
       maxEchoLinks: f.stats.maxEchoLinks,
       intentMemorySec: f.stats.intentMemorySec,
-      attackPower: f.stats.attackPower,
       moveSpeed: f.stats.moveSpeed * injuryPace(f.scars, f.tearRemaining),
       weaponId: f.kit.weaponId,
       weaponName: f.kit.displayName,
@@ -1011,6 +1049,8 @@ export class ArenaWorld {
         ? '召回副剑' : shortMoveLabel(ultimateMove.name, '大招'),
       evadeCd: f.cooldownOnEnd?.slot === 'evade' ? f.cooldownOnEnd.seconds : f.evadeCd,
       lockedTargetId: this.resolveLockedTargetId(f),
+      instinctTargetId: f.state === 'attack' ? f.activeInstinctTargetId :
+        (f.previousInput?.instinct && f.choiceTarget) || undefined,
       bulletTimeActive: this.bulletTimeActive,
       hitFlashTimer: f.hitFlashTimer,
       hitstopTimer: f.hitstopTimer,
@@ -1121,6 +1161,17 @@ export class ArenaWorld {
     if (!this.branch) this.updateSpatialAndValleyMetrics();
     if (this.winnerTeam === null) this.resolveCombatHits();
     this.stepProjectiles(dt);
+    if (this.terrain?.healingRateAt) {
+      const hero = this.fighters.find(f => f.config.controllerKind === 'player');
+      if (hero && hero.state !== 'dead' && hero.hp < hero.stats.maxHp) {
+        const rate = this.terrain.healingRateAt(hero.x, hero.z);
+        if (rate > 0) {
+          hero.hp = Math.min(hero.stats.maxHp, hero.hp + hero.stats.maxHp * rate * dt);
+          hero.hpTrail = Math.max(hero.hpTrail, hero.hp);
+          hero.woundLevel = computeWoundLevel(hero.hp, hero.stats.maxHp);
+        }
+      }
+    }
   }
 
   private recordMotion(f: FighterRuntime): void {
@@ -1463,7 +1514,7 @@ export class ArenaWorld {
   }
 
   private outcomeFeatures(team: number): number[] {
-    const result = [0, 0, 0, 0, 0, 0];
+    const result = [0, 0, 0, 0, 0];
     for (const f of this.fighters) {
       if (f.state === 'dead') continue;
       const sign = f.config.team === team ? 1 : -1;
@@ -1472,7 +1523,6 @@ export class ArenaWorld {
       result[2]! += sign * f.shield / Math.max(1, f.stats.maxShield);
       result[3]! += sign * f.armor / Math.max(1, f.stats.maxArmor);
       result[4]! += sign * f.poise / f.stats.maxPoise;
-      result[5]! += sign * Math.log1p(f.stats.attackPower);
     }
     return result;
   }
@@ -1552,7 +1602,7 @@ export class ArenaWorld {
             const w = view.fork();
             let dispatched = false;
             let approachTime = 0;
-            let issuedFrame = -1, effectTime: number | null = null;
+            let effectTime: number | null = null;
             for (let elapsed = 0; elapsed < horizon; elapsed += 0.05) {
               const commands = w.fighters.map((g, j) => {
                 if (j !== index || (dispatched && elapsed >= delay + 0.36)) return w.referenceInput(g, replies[j]!);
@@ -1563,11 +1613,10 @@ export class ArenaWorld {
                 const e = w.fighters[ti]!;
                 const cmd = this.directedIntent(choice,g,e,!dispatched);
                 if (!dispatched) {
-                  issuedFrame = w.frameNo + 1;
                   if (candidate?.kinematic.hitWindows.length) w.contactProbe = { actor: g.config.id, target: e.config.id, move: candidate };
                 }
                 dispatched = true;
-                cmd.instinct = issuedFrame !== w.frameNo + 1;
+                cmd.instinct = true;
                 return cmd;
               });
               w.advanceCombat(commands, 0.05);
@@ -1673,6 +1722,111 @@ export class ArenaWorld {
     }
   }
 
+  /** Reconsider a commitment against visible attacks between full tactical searches.
+   * All candidates pay the actual turn, cancel, travel and contact costs of this exchange. */
+  private threatResponse(index: number, visible: ArenaWorld, planned: FighterInput): FighterInput {
+    const f = this.fighters[index]!;
+    const old = f.defensiveReply;
+    if (this.worldTime < (f.nextThreatReview ?? 0)) {
+      return old ? intent(old.choice, Math.sin(old.yaw), Math.cos(old.yaw), false) : planned;
+    }
+    f.defensiveReply = undefined;
+    const interval = Math.max(.055, .15 - .005 * f.stats.attributes.dexterity);
+    f.nextThreatReview = this.worldTime + interval / injuryPace(f.scars, f.tearRemaining);
+    const horizon = .30 + .008 * f.stats.attributes.perception + .008 * f.stats.attributes.intelligence;
+    const incoming = visible.enemies(f).find(e => {
+      const move = visibleMove(e);
+      return move && Math.hypot(e.x-f.x, e.z-f.z) <= move.reach + f.stats.moveSpeed * horizon + e.stats.radius &&
+        move.kinematic.hitWindows.some(hw => {
+          const span = isVectorAttack(move) ? hw : resolveEffectiveHitWindowSpan(move.kinematic, hw);
+          return span.tEnd >= e.moveTime && span.tStart <= e.moveTime + horizon;
+        });
+    });
+    const projectile = visible.projectiles.find(p => p.ownerTeam !== f.config.team && !p.hitTargetIds.has(f.config.id) &&
+      Math.hypot(p.x-f.x, p.z-f.z) <= Math.hypot(p.vx, p.vz) * horizon + f.stats.radius + p.radius);
+    const threat = incoming ?? visible.fighters.find(e => e.config.id === projectile?.ownerId);
+    if (!threat) return planned;
+    // Model only what was visible at the cue, including feints and already airborne shots.
+    const view = visible.fork();
+    for (const other of view.fighters) {
+      other.buffered = null;
+      if (other.config.team !== f.config.team) other.activeMove = visibleMove(other);
+    }
+    // Project the observed windup and airborne objects to the decision beat.
+    // Never give a response the observation latency as extra execution time.
+    const continuing = view.fighters.map(actor => ({
+      ...rest(actor.yaw), guardHeld: actor.state === 'guard',
+      moveX: actor.state === 'move' ? actor.vx / actor.stats.moveSpeed : 0,
+      moveZ: actor.state === 'move' ? actor.vz / actor.stats.moveSpeed : 0,
+      instinct: true,
+    }));
+    while (this.worldTime - view.worldTime > 1e-6) {
+      view.advanceCombat(continuing, Math.min(1 / 60, this.worldTime - view.worldTime));
+    }
+    // Each candidate forks this view before taking a step, so the live actor is read-only.
+    view.fighters[index] = f;
+    const yaw = Math.atan2(threat.x-f.x, threat.z-f.z);
+    const evaluate = (first: FighterInput, choice?: Choice, cutoff = Infinity) => {
+      const w = view.fork();
+      const actor = w.fighters[index]!;
+      let cost = 0;
+      let firstLoss = Infinity, firstEffect = Infinity;
+      const commands = w.fighters.map(g => rest(g.yaw));
+      const hold = { ...rest(first.aimYaw), hasAim: first.hasAim, moveX: first.moveX, moveZ: first.moveZ,
+        guardHeld: first.guardHeld, instinct: true };
+      for (let t = 0; t < horizon; t += 1/30) {
+        commands[index] = t === 0 ? { ...first, instinct: true } : hold;
+        w.advanceCombat(commands, 1/30);
+        const lost = Math.max(0, f.hp - actor.hp) / f.stats.maxHp +
+          Math.max(0, f.armor - actor.armor) / Math.max(1, f.stats.maxArmor) +
+          Math.max(0, f.shield - actor.shield) / Math.max(1, f.stats.maxShield) +
+          Math.max(0, f.poise - actor.poise) / f.stats.maxPoise;
+        cost = Math.max(cost, lost);
+        if (lost > .001 && firstLoss === Infinity) firstLoss = t;
+        if (choice && firstEffect === Infinity) {
+          const effective = choice === 'guardHeld' ? actor.state === 'guard' :
+            choice.startsWith('evade') ? actor.state === 'evade' :
+            choice === 'lightPressed' ? actor.activeMove?.slot === 'light' && actor.startFrame !== f.startFrame :
+            actor.state === 'move' && (actor.x - f.x) * first.moveX + (actor.z - f.z) * first.moveZ > .01;
+          if (effective) firstEffect = t;
+        }
+        if (cost >= cutoff) break;
+      }
+      return { cost, firstLoss, firstEffect };
+    };
+    const baseline = evaluate(planned);
+    if (baseline.cost < .001) return planned;
+    let best = baseline.cost;
+    let result = planned;
+    // Training broadens the search at a cue. The same inputs and cancel windows
+    // remain physically available at every level and to a player taking over.
+    const replies: Choice[] = ['guardHeld', 'retreat', 'evadeBack', 'left', 'right', 'evadePressed', 'evadeRight', 'lightPressed'];
+    const budget = 3 + Math.floor((f.stats.level - 1) * (replies.length - 3) / 24);
+    const considered: Choice[] = [], viable: Choice[] = [];
+    for (const choice of replies) {
+      if (choice.startsWith('evade') && f.evadeCd > 0) continue;
+      const response = choice === 'lightPressed' ? this.directedIntent(choice, f, threat, true)
+        : intent(choice, Math.sin(yaw), Math.cos(yaw), true);
+      if (choice === 'lightPressed' && !response.lightPressed) continue;
+      considered.push(choice);
+      const trial = evaluate(response, choice, baseline.cost);
+      const helpsInTime = trial.firstEffect <= baseline.firstLoss && trial.cost < baseline.cost - .001;
+      if (helpsInTime) {
+        viable.push(choice);
+        // Given equally safe paths, keep the dodge available for the next beat.
+        const savesDodge = result.evadePressed && !response.evadePressed && trial.cost <= best;
+        if (trial.cost < best - .001 || savesDodge) {
+          result = response;
+          best = trial.cost;
+          f.defensiveReply = { choice, yaw };
+        }
+      }
+      if (considered.length >= budget || (this.branch && best === 0 && !result.evadePressed)) break;
+    }
+    if (!this.branch) f.lastThreatReview = { time: this.worldTime, considered, viable, selected: f.defensiveReply?.choice };
+    return result;
+  }
+
   private chooseInputs(raw: FighterInput[], recordedPlan?: ArenaWorld, frames = this.history): FighterInput[] {
     return this.fighters.map((f, index) => {
       const command = raw[index]!;
@@ -1693,12 +1847,41 @@ export class ArenaWorld {
       const enemy = this.fighters.find(e => e.config.id === f.choiceTarget);
       if (!enemy || enemy.state === 'dead') return cmd;
       const seenEnemy = f.choice === 'guardHeld' ? visible?.fighters.find(g => g.config.id === enemy.config.id) : undefined;
-      const auto = this.directedIntent(f.choice,f,seenEnemy ?? enemy,decide);
+      let auto = this.directedIntent(f.choice,f,seenEnemy ?? enemy,decide);
+      if (visible && open && f.state !== 'hitstun' && f.state !== 'stagger' && f.state !== 'evade' && f.immobilizedTimer <= 0) {
+        const opponent = visible.enemies(f)[0];
+        if (opponent && this.needsDistance(f, opponent)) {
+          const dx = opponent.x - f.x, dz = opponent.z - f.z;
+          const probe = (choice: 'retreat' | 'left' | 'right') => {
+            const cmd = intent(choice, dx, dz, true);
+            const point = this.moveOnFloor(f, cmd.moveX * f.stats.moveSpeed * .4, cmd.moveZ * f.stats.moveSpeed * .4);
+            return { cmd, distance: Math.hypot(point.x - opponent.x, point.z - opponent.z) + Math.min(1, point.wallDist) };
+          };
+          const steps = [probe('retreat'), probe('left'), probe('right')];
+          auto = steps.reduce((a, b) => a.distance >= b.distance ? a : b).cmd;
+        }
+        // Carry the blade in guard while in the opponent's striking measure.
+        if (opponent && !f.activeMove && !direct({ ...auto, moveX: 0, moveZ: 0 }) &&
+            Math.hypot(opponent.x - f.x, opponent.z - f.z) <= opponent.kit.lightCombo[0]!.reach + opponent.stats.radius) {
+          auto.guardHeld = true;
+        }
+        auto = this.threatResponse(index, visible, auto);
+      }
       if (auto.targetId && cmd.hasAim && this.bulletTimeActive &&
           Math.abs(normalizeAngle(cmd.aimYaw - auto.aimYaw)) > Math.atan2(enemy.stats.radius, Math.hypot(enemy.x - f.x, enemy.z - f.z))) return cmd;
       return { ...auto, instinct: true, bulletTimeToggle: cmd.bulletTimeToggle,
         aimYaw: cmd.hasAim && this.bulletTimeActive ? cmd.aimYaw : auto.aimYaw };
     });
+  }
+
+  /** Trade space for time to bring the weapon back on line after a bad exchange. */
+  private needsDistance(f: FighterRuntime, opponent: FighterRuntime): boolean {
+    if (opponent.state === 'stagger' || opponent.state === 'hitstun') return false;
+    const readiness = combatReadiness(f);
+    const theirReadiness = combatReadiness(opponent);
+    const strikingDistance = Math.max(opponent.activeMove?.reach ?? 0, opponent.kit.lightCombo[0]!.reach);
+    return readiness < .80 && readiness < theirReadiness &&
+      Math.hypot(opponent.x - f.x, opponent.z - f.z) < strikingDistance + f.stats.moveSpeed * .55;
   }
 
   step(rawDt: number): ArenaFrameOutput {
@@ -2637,12 +2820,17 @@ export class ArenaWorld {
     const suppressed = this.suppressed.has(this.frameNo + '|' + f.config.id + '|' + move.id);
     if (suppressed) { f.buffered = null; return false; }
     const previousYaw = f.yaw;
-    const outgoingPose = f.state === 'attack' && f.activeMove ? attackPose(f.activeMove, f.weaponState, f.moveTime, f) : undefined;
+    // Ordinary melee uses authored volumes in rollouts. Only blade-sampled attacks
+    // need their rendered transition pose for contact in a headless branch.
+    const needsPose = !this.branch || isVectorAttack(move);
+    const outgoingPose = needsPose && f.state === 'attack' && f.activeMove
+      ? attackPose(f.activeMove, f.weaponState, f.moveTime, f) : undefined;
     f.startFrame = this.frameNo;
     const probe = this.contactProbe;
     if (probe && probe.start === undefined && probe.actor === f.config.id && probe.move.id === move.id) probe.start = f.startFrame;
     if (!this.branch) this.starts.push({ actor: f, move, x: f.x, z: f.z, yaw: inp.hasAim ? inp.aimYaw : f.yaw });
 
+    f.activeInstinctTargetId = !defense && !f.buffered?.manual ? f.buffered?.targetId ?? inp.targetId : undefined;
     f.buffered = null;
 
     this.endCooldown(f);
@@ -3204,7 +3392,7 @@ export class ArenaWorld {
     const preHp = target.hp;
 
     const defense = resolveFourLayerDefense({
-      rawPower: hwMath.damage * attacker.stats.attackPower * attacker.stats.weaponHandlingRatio * efficiency,
+      rawPower: hwMath.damage * contactHandling(attacker) * efficiency,
       penetration: hwMath.penetration * attacker.stats.penetrationMult,
       shieldOverloadMult: hwMath.shieldOverloadMult,
       preparationMult: credit.preparationMult,
@@ -3223,7 +3411,7 @@ export class ArenaWorld {
       bruteBypassBonus: hwMath.bruteBypassBonus + attacker.stats.bruteBypassBonus,
       armorWearMult: hwMath.armorWearMult * attacker.stats.armorWearBonus,
       sweetSpotBonusAdd: attacker.stats.sweetSpotBonusAdd,
-      damageReduction: target.stats.damageReduction,
+      constitutionFactor: target.stats.constitutionFactor,
       scarThreshold: target.stats.scarThreshold,
       scars: target.scars,
     });
@@ -3231,8 +3419,7 @@ export class ArenaWorld {
     const sweetPoiseMult = isSweetSpot ? Math.max(1.05, 1.15 + attacker.stats.sweetSpotBonusAdd) : 1.0;
     const poiseDmg =
       hwMath.poiseDamage *
-      attacker.stats.balancePower *
-      attacker.stats.weaponHandlingRatio *
+      contactHandling(attacker) *
       sweetPoiseMult *
       Math.min(1.5, credit.preparationMult);
     for (const id of credit.consumedPrepIds) this.consumePreparation(attacker, id);
@@ -4211,8 +4398,7 @@ export class ArenaWorld {
               Math.min(1.4, credit.preparationMult);
             const poiseLoss =
               hwMath.poiseDamage *
-              attacker.stats.balancePower *
-              attacker.stats.weaponHandlingRatio *
+              contactHandling(attacker) *
               0.78 *
               Math.min(1.4, credit.preparationMult);
 

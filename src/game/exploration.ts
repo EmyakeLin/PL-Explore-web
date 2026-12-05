@@ -1,3 +1,4 @@
+import { GridTerrain } from './gridTerrain.js';
 import type { CreatureId } from '../arena/creatureKits.js';
 
 /** Square navigation cells; dimensions below are cells, not metre-sized rooms. */
@@ -112,7 +113,7 @@ const wildlife: Record<Template['shape'], readonly CreatureId[]> = {
   gallery: ['shale_crawler', 'echo_cup', 'lantern_moth', 'copper_ram', 'prism_newt'],
 };
 
-export class ExplorationFloor {
+export class ExplorationFloor extends GridTerrain {
   readonly pieces: TerrainPiece[] = [];
   readonly cells = new Map<number, TerrainPiece>();
   readonly frontiers: Frontier[] = [];
@@ -133,6 +134,7 @@ export class ExplorationFloor {
     readonly floor: number,
     readonly seed: number,
   ) {
+    super(CELL);
     this.theme = STRATA[floor - 1]!;
     if (!this.theme) throw Error('Invalid floor');
     this.roll = random(seed ^ Math.imul(floor, 0x45d9f3b));
@@ -488,106 +490,5 @@ export class ExplorationFloor {
       this.eventState = 'done';
       this.notice = '守擂者已败 · 撤离台已开启';
     }
-  }
-  private routes = new Map<string, Point>();
-  private routesAt = -1;
-  nextStep(ax: number, az: number, bx: number, bz: number): Point {
-    if (this.lineOpen(ax, az, bx, bz)) return { x: bx, z: bz };
-    if (this.routesAt !== this.revision) {
-      this.routes.clear();
-      this.routesAt = this.revision;
-    }
-    const x = Math.round(ax / CELL),
-      z = Math.round(az / CELL),
-      tx = Math.round(bx / CELL),
-      tz = Math.round(bz / CELL);
-    const id = key(x, z) + '/' + key(tx, tz);
-    const cached = this.routes.get(id);
-    if (cached) return cached;
-    const queue = [{ x, z, first: { x: ax, z: az } }],
-      visited = new Set([key(x, z)]);
-    let result = { x: ax, z: az };
-    for (let i = 0; i < queue.length; i++) {
-      const p = queue[i]!;
-      if (p.x === tx && p.z === tz) {
-        result = p.first;
-        break;
-      }
-      for (const [dx, dz] of [
-        [1, 0],
-        [-1, 0],
-        [0, 1],
-        [0, -1],
-      ] as const) {
-        const nx = p.x + dx,
-          nz = p.z + dz,
-          k = key(nx, nz);
-        if (visited.has(k) || !this.openCell(nx, nz)) continue;
-        visited.add(k);
-        queue.push({ x: nx, z: nz, first: i === 0 ? metres({ x: nx, z: nz }) : p.first });
-      }
-    }
-    if (this.routes.size > 1024) this.routes.clear();
-    this.routes.set(id, result);
-    return result;
-  }
-  lineOpen(ax: number, az: number, bx: number, bz: number) {
-    const steps = Math.ceil(Math.hypot(bx - ax, bz - az) / (CELL * 0.45));
-    for (let i = 1; i <= steps; i++)
-      if (!this.at(ax + ((bx - ax) * i) / steps, az + ((bz - az) * i) / steps)) return false;
-    return true;
-  }
-  /** Circle vs the exposed edges of occupied navigation cells, including concave corners. */
-  clamp(x: number, z: number, r: number) {
-    let nx = 0,
-      nz = 0,
-      dist = 2,
-      hit = false;
-    const cx = Math.round(x / CELL),
-      cz = Math.round(z / CELL);
-    if (!this.openCell(cx, cz)) {
-      let best = Infinity,
-        bx = x,
-        bz = z;
-      for (let i = cx - 1; i <= cx + 1; i++)
-        for (let j = cz - 1; j <= cz + 1; j++) {
-          if (!this.openCell(i, j)) continue;
-          const px = Math.max((i - 0.5) * CELL + r, Math.min((i + 0.5) * CELL - r, x));
-          const pz = Math.max((j - 0.5) * CELL + r, Math.min((j + 0.5) * CELL - r, z));
-          const d = Math.hypot(px - x, pz - z);
-          if (d < best) {
-            best = d;
-            bx = px;
-            bz = pz;
-          }
-        }
-      return {
-        x: bx,
-        z: bz,
-        wallDist: 0,
-        hitWall: true,
-        wallNx: (bx - x) / (best || 1),
-        wallNz: (bz - z) / (best || 1),
-      };
-    }
-    for (let i = cx - 1; i <= cx + 1; i++)
-      for (let j = cz - 1; j <= cz + 1; j++) {
-        if (this.openCell(i, j)) continue;
-        const dx = x - Math.max((i - 0.5) * CELL, Math.min((i + 0.5) * CELL, x));
-        const dz = z - Math.max((j - 0.5) * CELL, Math.min((j + 0.5) * CELL, z));
-        const d = Math.hypot(dx, dz);
-        if (d === 0) continue;
-        if (d - r < dist) {
-          dist = d - r;
-          nx = dx / d;
-          nz = dz / d;
-        }
-        if (d < r) {
-          x += dx * (r / d - 1);
-          z += dz * (r / d - 1);
-          hit = true;
-        }
-      }
-    return { x, z, wallDist: Math.max(0, dist), wallNx: nx, wallNz: nz, hitWall: hit || !this.at(x, z) };
   }
 }

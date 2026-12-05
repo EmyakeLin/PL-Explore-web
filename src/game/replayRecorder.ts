@@ -415,7 +415,7 @@ export class MatchReplayController {
     sourceTimeSec: number,
     renderDtOverride?: number,
     snapCamera = false,
-  ): { frame: ArenaFrameOutput; renderDt: number } | null {
+  ): { frame: ArenaFrameOutput; renderDt: number; snapCamera: boolean } | null {
     if (this.frames.length === 0) return null;
     const clamped = Math.max(0, Math.min(this.totalRealSec, sourceTimeSec));
     const idx = this.findIndexForTime(clamped);
@@ -425,7 +425,7 @@ export class MatchReplayController {
     const alpha = dtSpan > 1e-6 ? Math.max(0, Math.min(1, (clamped - sampleA.realTimeSec) / dtSpan)) : 0;
     const frame = interpolateArenaFrame(sampleA.frame, sampleB.frame, alpha);
     const renderDt = snapCamera ? 1.0 : (renderDtOverride ?? 0);
-    return { frame, renderDt };
+    return { frame, renderDt, snapCamera };
   }
 
   private findIndexForTime(t: number): number {
@@ -439,7 +439,7 @@ export class MatchReplayController {
     return lo;
   }
 
-  advance(rawDt: number): { frame: ArenaFrameOutput; renderDt: number } | null {
+  advance(rawDt: number): ReturnType<MatchReplayController['sampleAtTime']> {
     if (!this.active || this.frames.length === 0) return null;
     const clampedRaw = Math.min(0.05, Math.max(0.001, rawDt));
     let activeSpeed: number = this.speed;
@@ -490,9 +490,10 @@ export class MatchReplayController {
       activeSpeed = evaluateSpeedAt(this.editPlanPreview, this.cursorTimeSec);
     }
 
-    const renderDt = this.justSought || jumpedCut ? 1.0 : this.paused ? 0 : clampedRaw * activeSpeed;
+    const snapCamera = this.justSought || jumpedCut;
+    const renderDt = this.paused ? 0 : clampedRaw * activeSpeed;
     this.justSought = false;
-    return this.sampleAtTime(this.cursorTimeSec, renderDt, renderDt >= 0.99);
+    return this.sampleAtTime(this.cursorTimeSec, renderDt, snapCamera);
   }
 
   getViewState(): ReplayViewState {

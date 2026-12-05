@@ -26,6 +26,8 @@ import {
   type FighterController,
 } from '../arena/index.js';
 import { ExpeditionRun } from './expeditionRun.js';
+import { SurvivalTrial } from './survivalTrial.js';
+import { trialTerrain } from './trialTerrain.js';
 import { creatureController } from './creatureController.js';
 import { getCreatureProfile } from '../arena/creatureKits.js';
 import { createVectorBladeAudio } from './vectorBladeAudio.js';
@@ -43,6 +45,7 @@ import {
 import {
   clonePresetWithPlayerWeapon,
   DEBUG_STAGE_PRESETS,
+  SURVIVAL_TRIAL_PRESET,
   type MatchPreset,
 } from './matchPresets.js';
 import { ReplayExportStudio } from './replayExportModal.js';
@@ -60,6 +63,7 @@ const hud = new GameHudCanvas(hudCanvas);
 const expeditionHud = new ExpeditionHud(hudCanvas);
 const equipmentHud = new EquipmentHud(hudCanvas);
 let expedition: ExpeditionRun | undefined;
+let trial: SurvivalTrial | undefined;
 const replay = new MatchReplayController();
 const exportStudio = new ReplayExportStudio({
   replay,
@@ -77,7 +81,8 @@ let hpLocked = false;
 let stageSelectOpen = false;
 let charSheetOpen = false;
 let sheetWeaponId = '';
-let currentStagePreset: MatchPreset = DEBUG_STAGE_PRESETS[0]!;
+const entryStageId = new URLSearchParams(location.search).get('stage');
+let currentStagePreset = DEBUG_STAGE_PRESETS.find(p => p.id === entryStageId) ?? DEBUG_STAGE_PRESETS[0]!;
 let playerWeaponOverride: string | undefined;
 let playerWeaponOrder: string[] | undefined;
 let playerBuild: CharacterBuildConfig = buildArchetypeForLevel('balanced_agent', 1);
@@ -85,6 +90,7 @@ let opponentLevelOverride = 1;
 let syncOpponentLevel = true;
 let lastLiveFrame: ArenaFrameOutput | null = null;
 let draggingScrubber = false;
+let liveViewBeforeReplay: ReturnType<ArenaRenderer['captureVisualState']> | undefined;
 
 function getEffectivePlayerWeaponId(): string {
   if (playerWeaponOverride) return playerWeaponOverride;
@@ -146,10 +152,14 @@ function applyCharacterSheet(): void {
   startMatch(currentStagePreset, playerWeaponOverride);
 }
 
+function setPlayerArchetype(id: string, level: number, gearTier = playerBuild.gearTier): void {
+  playerBuild = { ...buildArchetypeForLevel(id, level), gearTier };
+}
+
 function setPlayerLevel(nextLevel: number): void {
   const lv = clampPlayerLevel(nextLevel);
   if (playerBuild.archetypeId) {
-    playerBuild = buildArchetypeForLevel(playerBuild.archetypeId, lv);
+    setPlayerArchetype(playerBuild.archetypeId, lv);
   } else {
     playerBuild = sanitizeCharacterBuild({ ...playerBuild, level: lv });
   }
@@ -215,14 +225,21 @@ function toggleReplay(): void {
   if (stageSelectOpen) stageSelectOpen = false;
   if (charSheetOpen) charSheetOpen = false;
   if (replay.isActive()) {
-    replay.exitReplay();
+    exitReplay();
     draggingScrubber = false;
     if (lastLiveFrame) {
-      renderer.render(lastLiveFrame, 0.5);
+      renderer.render(lastLiveFrame, 0);
     }
   } else {
+    liveViewBeforeReplay = renderer.captureVisualState();
     replay.enterReplay(0);
   }
+}
+
+function exitReplay(): void {
+  replay.exitReplay();
+  if (liveViewBeforeReplay) renderer.restoreVisualState(liveViewBeforeReplay);
+  liveViewBeforeReplay = undefined;
 }
 
 function toggleStageSelect(): void {
@@ -232,7 +249,7 @@ function toggleStageSelect(): void {
     exportStudio.close();
   }
   if (replay.isActive()) {
-    replay.exitReplay();
+    exitReplay();
     draggingScrubber = false;
   }
   charSheetOpen = false;
@@ -246,7 +263,7 @@ function toggleCharacterSheet(): void {
     exportStudio.close();
   }
   if (replay.isActive()) {
-    replay.exitReplay();
+    exitReplay();
     draggingScrubber = false;
   }
   stageSelectOpen = false;
@@ -281,6 +298,7 @@ function createPlayerController(): PlayerController {
     targetEl: glCanvas!,
     screenToGround: (cx, cy) => renderer.screenToGround(cx, cy),
     getCameraBasisXZ: () => renderer.getCameraBasisXZ(),
+    cameraControlsEnabled: () => canOpenEquipment() && !equipmentHud.open && lastLiveFrame?.winnerTeam == null,
   });
   activePlayerController = ctrl;
   return ctrl;
@@ -292,7 +310,7 @@ function createControllerForFighter(cfg: FighterConfig, preset: MatchPreset, mat
     return createDummyStandController();
   }
   const creature = getCreatureProfile(cfg.weaponId);
-  return creature ? creatureController(creature, match) : new TacticalAIController();
+  return creature ? creatureController(creature, match, preset.id === SURVIVAL_TRIAL_PRESET.id ? trialTerrain : undefined) : new TacticalAIController();
 }
 
 function startMatch(preset: MatchPreset, overrideWeapon?: string): void {
@@ -315,7 +333,9 @@ function startMatch(preset: MatchPreset, overrideWeapon?: string): void {
   world?.dispose();
   activePlayerController = null;
 
-  const nextWorld = new ArenaWorld(effectivePreset.arenaRadius);
+  const survival = preset.id === SURVIVAL_TRIAL_PRESET.id;
+  const nextWorld = new ArenaWorld(effectivePreset.arenaRadius, survival ? trialTerrain : undefined);
+  trial = survival ? new SurvivalTrial(nextWorld, effectivePreset.fighters[1]!) : undefined;
   nextWorld.setHpLocked(hpLocked);
   for (const fighterCfg of effectivePreset.fighters) {
     if (fighterCfg.controllerKind === 'player' && playerWeaponOrder) fighterCfg.weaponOrder = playerWeaponOrder.slice();
@@ -323,6 +343,7 @@ function startMatch(preset: MatchPreset, overrideWeapon?: string): void {
     nextWorld.spawnFighter(fighterCfg, controller);
   }
   world = nextWorld;
+  renderer.snapForCut();
 }
 
 function expeditionAction(action: string) {
@@ -342,6 +363,7 @@ function expeditionAction(action: string) {
   }
   if (action === 'arena') { startMatch(currentStagePreset, playerWeaponOverride); return; }
   if (action !== 'world' && action !== 'hollow') return;
+  trial = undefined;
   stageSelectOpen = charSheetOpen = expeditionHud.menu = expeditionHud.map = false;
   replay.clear(); exportStudio.resetPlan();
   world?.dispose();
@@ -361,7 +383,7 @@ function selectStageByIndex(idx: number): void {
   const presetPlayer = preset.fighters.find((f) => f.controllerKind === 'player');
   if (presetPlayer) {
     const archId = presetPlayer.archetypeId ?? playerBuild.archetypeId ?? 'balanced_agent';
-    playerBuild = buildArchetypeForLevel(archId, presetPlayer.level);
+    setPlayerArchetype(archId, presetPlayer.level, presetPlayer.build?.gearTier ?? presetPlayer.gearTier ?? 1);
     opponentLevelOverride = presetPlayer.level;
   }
   playerWeaponOverride = playerWeaponOrder?.[0];
@@ -436,7 +458,8 @@ glCanvas.addEventListener(
         return;
       }
       if (isPointInRect(x, y, targets.resetRect)) {
-        playerBuild = createBlankBuild(playerBuild.level, playerBuild.originMajor, playerBuild.originMinor);
+        playerBuild = { ...createBlankBuild(playerBuild.level, playerBuild.originMajor, playerBuild.originMinor),
+          gearTier: playerBuild.gearTier };
         return;
       }
       for (const lb of targets.levelStepButtons) {
@@ -465,7 +488,7 @@ glCanvas.addEventListener(
       }
       for (const ab of targets.archetypeButtons) {
         if (isPointInRect(x, y, ab.rect)) {
-          playerBuild = buildArchetypeForLevel(ab.archetypeId, playerBuild.level);
+          setPlayerArchetype(ab.archetypeId, playerBuild.level);
           return;
         }
       }
@@ -676,7 +699,7 @@ window.addEventListener(
         e.preventDefault();
         const i = CHARACTER_ARCHETYPES.findIndex(a => a.id === playerBuild.archetypeId);
         const next = (i + (e.code === 'ArrowDown' ? 1 : -1) + CHARACTER_ARCHETYPES.length) % CHARACTER_ARCHETYPES.length;
-        playerBuild = buildArchetypeForLevel(CHARACTER_ARCHETYPES[next]!.id, playerBuild.level);
+        setPlayerArchetype(CHARACTER_ARCHETYPES[next]!.id, playerBuild.level);
       }
       return;
     }
@@ -691,6 +714,9 @@ window.addEventListener(
         e.preventDefault();
         stageSelectOpen = false;
         startMatch(currentStagePreset, playerWeaponOverride);
+      } else if (e.code === 'KeyT') {
+        e.preventDefault();
+        selectStageByIndex(DEBUG_STAGE_PRESETS.indexOf(SURVIVAL_TRIAL_PRESET));
       } else if (e.code.startsWith('Digit')) {
         const digit = Number(e.code.slice(5));
         const idx = (digit === 0 ? 10 : digit) - 1;
@@ -798,16 +824,16 @@ function loop(now: number): void {
 
     if (expedition || expeditionHud.menu) {
       const paused = equipmentHud.open || expeditionHud.menu || expeditionHud.map || expedition?.state === 'complete' || expedition?.state === 'defeated';
-      const frame = paused && lastLiveFrame ? lastLiveFrame : expedition ? expedition.step(rawDt) : world.step(.001);
+      const frame = paused && lastLiveFrame ? lastLiveFrame : expedition ? expedition.step(rawDt) : trial?.step(.001) ?? world.step(.001);
       lastLiveFrame = frame;
       renderer.setExpedition(expedition?.floor);
       const fxDt = paused ? 0 : rawDt * frame.timeScale;
-      renderer.render(frame, rawDt, fxDt);
+      renderer.render(frame, rawDt, fxDt, paused ? 0 : activePlayerController?.takeCameraTurn(rawDt));
       if (!paused) playBladeSounds(frame.pulses);
       hud.render(frame,ptr,(x,y,z)=>renderer.worldToScreen(x,y,z),rawDt,undefined,0,fxDt,undefined,{exportCleanHud:true});
       expeditionHud.draw(expedition,frame.fighters[0]);
     } else if (equipmentHud.open || stageSelectOpen || charSheetOpen) {
-      const frozen = lastLiveFrame ?? world.step(0.001);
+      const frozen = lastLiveFrame ?? trial?.step(0.001) ?? world.step(0.001);
       lastLiveFrame = frozen;
       renderer.render(frozen, rawDt, 0);
       hud.render(
@@ -830,6 +856,7 @@ function loop(now: number): void {
             exportStudio.syncPlayhead();
           }
           const repFxDt = rep.frame.bulletTimeActive ? rep.renderDt * rep.frame.timeScale : rep.renderDt;
+          if (rep.snapCamera) renderer.snapForCut();
           renderer.render(rep.frame, rep.renderDt, repFxDt);
           hud.render(
             rep.frame,
@@ -846,11 +873,11 @@ function loop(now: number): void {
         }
       }
     } else {
-      const frameOut = world.step(rawDt);
+      const frameOut = trial?.step(rawDt) ?? world.step(rawDt);
       lastLiveFrame = frameOut;
       const globalFxDt = frameOut.bulletTimeActive ? rawDt * frameOut.timeScale : rawDt;
       replay.record(frameOut, globalFxDt);
-      renderer.render(frameOut, rawDt, globalFxDt);
+      renderer.render(frameOut, rawDt, globalFxDt, frameOut.winnerTeam === null ? activePlayerController?.takeCameraTurn(rawDt) : 0);
       playBladeSounds(frameOut.pulses);
       hud.render(
         frameOut,

@@ -1,4 +1,4 @@
-import { CHARACTER_HP, constitutionReduction, scarThreshold } from '../damageRules.js';
+import { CHARACTER_HP, constitutionDamageMultiplier, scarThreshold } from '../damageRules.js';
 import { clamp } from './math.js';
 import {
   createExternalArtifactProfile,
@@ -37,7 +37,7 @@ export function computeDerivedStats(
     maxIntentNodes: Math.max(3, Math.min(10, Math.floor(2 + attrs.intelligence * 0.35))),
     maxSpirit: Math.round(50 + attrs.intelligence * 4 + attrs.perception * 2),
     maxFormIntegrity: Math.round(45 + effectiveFormResilience * 6),
-    damageReduction: constitutionReduction(attrs.constitution),
+    constitutionFactor: constitutionDamageMultiplier(attrs.constitution),
     scarThreshold: scarThreshold(effectiveFormResilience),
     prepSaveBonus: clamp((attrs.agility - 8) * 0.04, -0.1, 0.35),
     perceptionAccuracy: clamp(0.4 + attrs.perception * 0.04, 0.4, 1.0),

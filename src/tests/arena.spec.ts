@@ -1451,7 +1451,9 @@ describe('Octagon Arena Multi-Fighter Data-Driven Engine', () => {
     }
     expect(peakProjectiles).toBeGreaterThanOrEqual(1);
     expect(shooterEvadedWhileFlying).toBe(true);
-    expect(worldFly.getSnapshots().find(f => f.id === 'guard_dummy')).toMatchObject({ hp: 100, scars: 1 });
+    const guarded = worldFly.getSnapshots().find(f => f.id === 'guard_dummy')!;
+    expect(guarded.scars).toBe(0);
+    expect(guarded.maxHp - guarded.hp).toBeGreaterThanOrEqual(4 + .5 * guarded.attributes.lightcoreResilience);
 
     // 2) 使用声明了 blocksProjectile: true 的招式可在半空拦截击毁弹丸并零伤
     const worldBlock = new ArenaWorld(8.4);

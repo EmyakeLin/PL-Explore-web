@@ -12,11 +12,14 @@
  * - E：终结技；R：子弹时间；Tab：共鸣技能预留
  * - Shift：基础闪避；F：基础格挡；Space：武器守备
  * - 中键 / B：轮换装备；C：武器形态；X：装填
+ * - 滚轮 / [ / ]：水平旋转视角
  * - Enter：开新局
  */
 
 import type * as THREE from 'three';
 import type { FighterController, FighterInput, FighterSnapshot } from './types.js';
+
+const movementKeys = new Set(['KeyW', 'KeyS', 'KeyA', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
 
 export interface PlayerPointerState {
   screenX: number;
@@ -33,6 +36,9 @@ export class PlayerController implements FighterController {
   private readonly keys = new Set<string>();
   private readonly screenToGround: (clientX: number, clientY: number) => THREE.Vector3 | null;
   private readonly getCameraBasisXZ: () => { fwdX: number; fwdZ: number; rightX: number; rightZ: number };
+  private walkBasis?: ReturnType<PlayerController['getCameraBasisXZ']>;
+  private wheelYaw = 0;
+  private readonly cameraControlsEnabled: () => boolean;
   private readonly onRestartRequested?: () => void;
 
   private pendingLight = false;
@@ -62,11 +68,13 @@ export class PlayerController implements FighterController {
     screenToGround: (clientX: number, clientY: number) => THREE.Vector3 | null;
     getCameraBasisXZ: () => { fwdX: number; fwdZ: number; rightX: number; rightZ: number };
     onRestartRequested?: () => void;
+    cameraControlsEnabled?: () => boolean;
   }) {
     this.targetEl = opts.targetEl;
     this.screenToGround = opts.screenToGround;
     this.getCameraBasisXZ = opts.getCameraBasisXZ;
     this.onRestartRequested = opts.onRestartRequested;
+    this.cameraControlsEnabled = opts.cameraControlsEnabled ?? (() => true);
 
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
@@ -74,6 +82,26 @@ export class PlayerController implements FighterController {
     this.targetEl.addEventListener('pointermove', this.handlePointerMove);
     this.targetEl.addEventListener('pointerdown', this.handlePointerDown);
     this.targetEl.addEventListener('contextmenu', this.handleContextMenu);
+    this.targetEl.addEventListener('wheel', this.handleWheel, { passive: false });
+  }
+
+  private handleWheel = (e: WheelEvent): void => {
+    if (!this.cameraControlsEnabled() || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || !e.deltaY) return;
+    e.preventDefault();
+    const pixels = e.deltaY * (e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? 100 : 1);
+    this.wheelYaw -= Math.max(-0.24, Math.min(0.24, pixels * 0.002));
+    this.wheelYaw = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, this.wheelYaw));
+  };
+
+  takeCameraTurn(dt: number): number {
+    const axis = Number(this.keys.has('BracketLeft')) - Number(this.keys.has('BracketRight'));
+    if (axis) {
+      this.wheelYaw = 0;
+      return axis * dt * 1.2;
+    }
+    const wheelStep = Math.sign(this.wheelYaw) * Math.min(Math.abs(this.wheelYaw), dt * 1.2);
+    this.wheelYaw -= wheelStep;
+    return wheelStep;
   }
 
   private handleContextMenu = (e: MouseEvent): void => {
@@ -82,6 +110,8 @@ export class PlayerController implements FighterController {
 
   resetInput = (): void => {
     this.keys.clear();
+    this.walkBasis = undefined;
+    this.wheelYaw = 0;
     this.pendingLight = this.pendingSpecial = this.pendingSkill = this.pendingUltimate = false;
     this.pendingDefense = this.pendingResonance = this.pendingEvade = false;
     this.pendingWeaponSwitch = this.pendingWeaponReload = this.pendingCycle = this.pendingBulletTimeToggle = false;
@@ -89,6 +119,10 @@ export class PlayerController implements FighterController {
 
   private handleKeyDown = (e: KeyboardEvent): void => {
     const code = e.code;
+    if (code === 'BracketLeft' || code === 'BracketRight') {
+      if (!this.cameraControlsEnabled() || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+      e.preventDefault();
+    }
     if (
       code === 'Space' ||
       code === 'Tab' ||
@@ -103,6 +137,7 @@ export class PlayerController implements FighterController {
     const wasDown = this.keys.has(code);
     this.keys.add(code);
     if (wasDown || e.repeat) return;
+    if (movementKeys.has(code)) this.walkBasis = undefined;
 
     if (code === 'KeyJ') this.pendingLight = true;
     else if (code === 'KeyK') this.pendingSpecial = true;
@@ -119,6 +154,7 @@ export class PlayerController implements FighterController {
 
   private handleKeyUp = (e: KeyboardEvent): void => {
     this.keys.delete(e.code);
+    if (movementKeys.has(e.code)) this.walkBasis = undefined;
   };
 
   private handlePointerMove = (e: PointerEvent): void => {
@@ -143,8 +179,6 @@ export class PlayerController implements FighterController {
 
 
   update(self: FighterSnapshot, allFighters: readonly FighterSnapshot[]): FighterInput {
-    const basis = this.getCameraBasisXZ();
-
     let inRight = 0;
     let inFwd = 0;
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) inFwd += 1;
@@ -152,6 +186,10 @@ export class PlayerController implements FighterController {
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) inRight += 1;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) inRight -= 1;
 
+    // 自由探索中镜头会转到身后。持续按住同一方向时沿原路线走，换向时再读取屏幕方向。
+    const walking = !self.lockedTargetId && (inRight !== 0 || inFwd !== 0);
+    const basis = (walking && this.walkBasis) || this.getCameraBasisXZ();
+    this.walkBasis = walking ? basis : undefined;
     let moveX = basis.rightX * inRight + basis.fwdX * inFwd;
     let moveZ = basis.rightZ * inRight + basis.fwdZ * inFwd;
     const mag = Math.hypot(moveX, moveZ);
@@ -248,5 +286,6 @@ export class PlayerController implements FighterController {
     this.targetEl.removeEventListener('pointermove', this.handlePointerMove);
     this.targetEl.removeEventListener('pointerdown', this.handlePointerDown);
     this.targetEl.removeEventListener('contextmenu', this.handleContextMenu);
+    this.targetEl.removeEventListener('wheel', this.handleWheel);
   }
 }

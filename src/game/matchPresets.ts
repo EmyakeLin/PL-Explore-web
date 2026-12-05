@@ -57,6 +57,17 @@ export const DEFAULT_MATCH_PRESET: MatchPreset = {
   ],
 };
 
+export const SURVIVAL_TRIAL_PRESET: MatchPreset = {
+  id: 'survival', name: '百米生存试炼', arenaLabel: '100 × 100 m',
+  summary: '20 米内每名敌人计 15 秒增援间隔。异兽和一级巡守会入场，绿色十字区可回血。',
+  arenaRadius: 50,
+  fighters: [
+    { ...DEFAULT_MATCH_PRESET.fighters[0]!, spawn: { x: 0, z: 5, yaw: Math.PI } },
+    { ...DEFAULT_MATCH_PRESET.fighters[1]!, id: 'trial-1', weaponId: 'copper_ram',
+      name: getCreatureProfile('copper_ram')!.name, spawn: { x: 0, z: -7, yaw: 0 } },
+  ],
+};
+
 export const DEBUG_STAGE_PRESETS: readonly MatchPreset[] = [
   DEFAULT_MATCH_PRESET,
   {
@@ -360,6 +371,7 @@ export const DEBUG_STAGE_PRESETS: readonly MatchPreset[] = [
       })),
     ],
   },
+  SURVIVAL_TRIAL_PRESET,
 ];
 
 export interface MatchOverrideOptions {
@@ -398,6 +410,7 @@ export function clonePresetWithPlayerWeapon(
           build: playerBuild
             ? {
                 ...playerBuild,
+                gearTier: playerBuild.gearTier ?? f.build?.gearTier ?? f.gearTier,
                 level: nextLevel,
                 attributes: { ...playerBuild.attributes },
               }
@@ -409,7 +422,8 @@ export function clonePresetWithPlayerWeapon(
         ...f,
         level: nextEnemyLv,
         spawn: { ...f.spawn },
-        build: f.archetypeId ? buildArchetypeForLevel(f.archetypeId, nextEnemyLv) : f.build,
+        build: f.archetypeId ? { ...buildArchetypeForLevel(f.archetypeId, nextEnemyLv),
+          gearTier: f.build?.gearTier ?? f.gearTier } : f.build && { ...f.build, level: nextEnemyLv },
       };
     }),
   };

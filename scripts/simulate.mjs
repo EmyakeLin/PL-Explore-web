@@ -10,6 +10,9 @@ try {
     const fit = fitContinuationValue();
     console.log(fit);
     await writeFile(new URL('../src/arena/continuationValue.json', import.meta.url), JSON.stringify(fit, null, 2) + '\n');
+  } else if (process.argv.includes('--level-duels')) {
+    const { simulateLevelDuels } = await server.ssrLoadModule('/src/cli/simulate.ts');
+    simulateLevelDuels();
   } else simulateArena();
 } finally {
   await server.close();

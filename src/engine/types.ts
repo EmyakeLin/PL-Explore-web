@@ -41,7 +41,7 @@ export interface DerivedStats {
   maxIntentNodes: number;
   maxSpirit: number;
   maxFormIntegrity: number;
-  damageReduction: number;
+  constitutionFactor: number;
   scarThreshold: number;
   prepSaveBonus: number;
   perceptionAccuracy: number;

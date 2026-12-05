@@ -31,6 +31,7 @@ import { getWeaponDefense } from '../arena/weaponSkills.js';
 import type { ScreenProjection } from '../render/arenaRenderer.js';
 import { clamp01 } from '../render/swingRig.js';
 import type { MatchPreset } from './matchPresets.js';
+import { healingPads, onHealingPad, TRIAL_ENEMY_RADIUS, TRIAL_SIZE, trialCover } from './trialTerrain.js';
 import type { ReplaySpeedOption, ReplayViewState } from './replayRecorder.js';
 
 export interface HudRect {
@@ -289,12 +290,12 @@ export class GameHudCanvas {
     const panelW = Math.min(760, Math.max(540, this.width - 72));
     const padX = 22;
     const gapX = 14;
-    const gapY = 12;
-    const cardH = 76;
+    const gapY = this.height < 740 ? 6 : 12;
     const kits = listWeaponKits();
     const weaponColumns = Math.max(1, Math.floor((panelW - 104 - padX) / 105));
     const headerH = 92 + (Math.ceil(kits.length / weaponColumns) - 1) * 28;
     const footerH = 38;
+    const cardH = Math.min(76, Math.max(54, Math.floor((this.height - headerH - footerH - 16 - (rows - 1) * gapY) / rows)));
     const panelH = headerH + rows * cardH + Math.max(0, rows - 1) * gapY + footerH;
     const panelX = Math.round((this.width - panelW) * 0.5);
     const panelY = Math.round((this.height - panelH) * 0.5);
@@ -459,6 +460,7 @@ export class GameHudCanvas {
     if (cleanExport) {
       return;
     }
+    if (frame.trial && player && !inAnyModal && frame.winnerTeam === null) this.drawTrialMap(frame, player);
 
     // 7. 右上角调试/回放/选关/角色数值入口 + 底部操作栏或回放控制台
     this.drawTopRightActions(frame, pointer, inReplay, recordedDurationSec, inStageModal, inCharModal);
@@ -487,6 +489,49 @@ export class GameHudCanvas {
     if (pointer.hasPointer) {
       this.drawTacticalReticle(pointer, player, frame, inReplay || inAnyModal);
     }
+  }
+
+  private drawTrialMap(frame: ArenaFrameOutput, player: FighterSnapshot): void {
+    const ctx = this.ctx, trial = frame.trial!;
+    const side = Math.min(138, Math.max(90, this.width * 0.15));
+    const x = 18, y = 20, scale = side / TRIAL_SIZE;
+    ctx.save();
+    ctx.fillStyle = 'rgba(17, 31, 39, 0.90)';
+    ctx.fillRect(x - 5, y - 5, side + 10, side + 55);
+    ctx.strokeStyle = '#829699';
+    ctx.strokeRect(x, y, side, side);
+    ctx.translate(x + side / 2, y + side / 2);
+    ctx.save();
+    ctx.beginPath(); ctx.rect(-side / 2, -side / 2, side, side); ctx.clip();
+    ctx.strokeStyle = 'rgba(190, 232, 224, 0.48)';
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(player.x * scale, player.z * scale, TRIAL_ENEMY_RADIUS * scale, 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+    ctx.fillStyle = '#788995';
+    for (const c of trialCover) ctx.fillRect((c.x - c.w / 2) * scale, (c.z - c.d / 2) * scale, c.w * scale, c.d * scale);
+    ctx.fillStyle = '#90f2c6';
+    for (const p of healingPads) {
+      ctx.fillRect(p.x * scale - 3, p.z * scale - 1, 6, 2);
+      ctx.fillRect(p.x * scale - 1, p.z * scale - 3, 2, 6);
+    }
+    ctx.fillStyle = '#ff977e';
+    for (const enemy of frame.fighters) {
+      if (enemy.team === player.team || enemy.state === 'dead') continue;
+      ctx.beginPath(); ctx.arc(enemy.x * scale, enemy.z * scale, 2.5, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.save();
+    ctx.translate(player.x * scale, player.z * scale);
+    ctx.rotate(-player.yaw);
+    ctx.fillStyle = '#f5ffff';
+    ctx.beginPath(); ctx.moveTo(0, 5); ctx.lineTo(-3, -3); ctx.lineTo(3, -3); ctx.closePath(); ctx.fill();
+    ctx.restore();
+    ctx.font = '600 12px "Microsoft YaHei", sans-serif';
+    ctx.fillStyle = '#f5ffff';
+    ctx.textAlign = 'left';
+    ctx.fillText(TRIAL_ENEMY_RADIUS + 'm 内 ' + trial.alive + '  ·  增援 ' + Math.ceil(trial.nextSpawnSec) + 's', -side / 2, side / 2 + 19, side);
+    ctx.fillStyle = '#90f2c6';
+    ctx.fillText(onHealingPad(player.x, player.z) ? (player.hp < player.maxHp ? '正在回血' : '生命已满') : '＋  回血区', -side / 2, side / 2 + 39);
+    ctx.restore();
   }
 
   private drawEnemyTelegraphGlint(
@@ -1242,9 +1287,10 @@ export class GameHudCanvas {
         line2 = line1.slice(cut);
         line1 = line1.slice(0, cut);
       }
-      ctx.fillText(line1, r.x + 14, r.y + 46);
+      const summaryY = r.y + Math.min(46, r.h - 18);
+      ctx.fillText(line1, r.x + 14, summaryY);
       if (line2) {
-        ctx.fillText(line2, r.x + 14, r.y + 62);
+        ctx.fillText(line2, r.x + 14, summaryY + 15);
       }
     }
 
@@ -1253,7 +1299,7 @@ export class GameHudCanvas {
     ctx.font = '600 11px "Microsoft YaHei", sans-serif';
     drawCrispText(
       ctx,
-      `点击关卡卡片立即开局  ·  数字键 1–9 / 0 快速选关  ·  F4 / Esc 关闭`,
+      `点击卡片开局  ·  1–9 / 0 快速选关  ·  T 百米生存试炼  ·  F4 / Esc 关闭`,
       panel.x + panel.w * 0.5,
       panel.y + panel.h - 14,
       '#94a3b8',
@@ -1554,7 +1600,7 @@ export class GameHudCanvas {
     };
 
     drawSectionTitle('一 · 角色本体生存条（即时追溯）', '#63e6be');
-    drawStatRow('生命值上限 HP', `${derived.maxHp} · 体质减伤比 ${Math.round(derived.damageReduction * 100)}%`, '#38d9a9');
+    drawStatRow('生命值上限 HP', `${derived.maxHp} · 血肉承伤 ${Math.round(derived.constitutionFactor * 100)}%`, '#38d9a9');
     drawStatRow(
       '平衡值上限 BP',
       `${derived.maxPoise}  (+${2 * (build.attributes.perception + build.attributes.lightcoreResilience)}/级)`,
@@ -1573,11 +1619,6 @@ export class GameHudCanvas {
     cy += 4;
 
     drawSectionTitle(`三 · 实时战斗衍生系数（${weaponName}）`, '#e5dbff');
-    drawStatRow(
-      '攻击倍率 / 平衡压迫',
-      `${derived.attackPower.toFixed(2)}×  /  ${derived.balancePower.toFixed(2)}×`,
-      '#ff9f1c',
-    );
     drawStatRow(
       '武器驾驭比 η / 拼刀冲量',
       `${(derived.weaponHandlingRatio * 100).toFixed(0)}%  /  ${derived.clashImpulseMult.toFixed(2)}×`,
@@ -1799,7 +1840,7 @@ export class GameHudCanvas {
     ctx.font = '600 11px "Segoe UI", "Microsoft YaHei", sans-serif';
     ctx.textAlign = 'right';
     drawCrispText(ctx, 'WASD 移动   左键/J 普攻   右键/K 特攻   Q 战技   E 终结技', rx, by - 22, '#e2e8f0', 2.8);
-    drawCrispText(ctx, 'Shift 闪避   F 格挡   Space 守备   Tab 共鸣（预留）', rx, by - 6, '#e2e8f0', 2.8);
+    drawCrispText(ctx, 'Shift 闪避   F 格挡   Space 守备   Tab 共鸣（预留）   滚轮 / [ ] 转视角', rx, by - 6, '#e2e8f0', 2.8);
     drawCrispText(ctx, '中键/B 切武器   C 切弹   X 换弹   V 留手', rx, by + 10, '#cbd5e1', 2.8);
   }
 

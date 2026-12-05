@@ -391,7 +391,7 @@ export function resolveFourLayerDefense(params: {
   /** 感知衍生：甜点区命中额外增幅 */
   sweetSpotBonusAdd?: number;
   /** 作用于血肉的减伤比例，在护盾结算后与护甲比例相加。 */
-  damageReduction?: number;
+  constitutionFactor?: number;
   scarThreshold?: number;
   scars?: number;
 }): FourLayerDefenseOutcome {
@@ -414,7 +414,7 @@ export function resolveFourLayerDefense(params: {
     bruteBypassBonus = 0,
     armorWearMult = 1.0,
     sweetSpotBonusAdd = 0,
-    damageReduction = 0,
+    constitutionFactor = 1,
     scarThreshold = 4,
     scars = 0,
   } = params;
@@ -539,7 +539,7 @@ export function resolveFourLayerDefense(params: {
     outcomeTag = armorRatio > 0.25 ? 'armor_cut' : 'flesh_wound';
   }
 
-  const { damage: fleshDamage, injury } = resolveBodyDamage(fleshPower, damageReduction + armorReduction, scarThreshold, scars);
+  const { damage: fleshDamage, injury } = resolveBodyDamage(fleshPower, armorReduction, scarThreshold, scars, constitutionFactor);
 
   const nextHp = Math.max(0, targetHp - fleshDamage);
   const newWoundLevel = computeWoundLevel(nextHp, targetMaxHp);
